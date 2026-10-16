@@ -1,0 +1,102 @@
+# Windows 发起的苹果发布：先检查配置，手动选择上传时才在 macOS 上签名并提交 TestFlight。
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: '先检查配置；开通苹果开发者账号并填好 Secrets 后再选择上传'
+        required: true
+        type: choice
+        options: [check_configuration, upload_testflight]
+        default: check_configuration
+      version:
+        description: '苹果版本号，例如 0.1.0'
+        required: true
+        type: string
+        default: '0.1.0'
+      build_number:
+        description: '可留空，默认使用本工作流运行序号.重试次数；每次上传须唯一'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+
+jobs:
+  configuration:
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+      version: ${{ steps.check.outputs.version }}
+      build_number: ${{ steps.check.outputs.build_number }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check release configuration without compiling
+        id: check
+        env:
+          IOS_OPERATION: ${{ inputs.operation }}
+          IOS_VERSION: ${{ inputs.version }}
+          IOS_BUILD_NUMBER: ${{ inputs.build_number }}
+          IOS_TEAM_ID: ${{ vars.IOS_TEAM_ID }}
+          IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'com.zongce.jicun.ios' }}
+          IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_APP_STORE_PROFILE_BASE64: ${{ secrets.IOS_APP_STORE_PROFILE_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: python3 ios/scripts/check-release-config.py
+
+  release:
+    needs: configuration
+    if: inputs.operation == 'upload_testflight' && needs.configuration.outputs.ready == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      IOS_VERSION: ${{ needs.configuration.outputs.version }}
+      IOS_BUILD_NUMBER: ${{ needs.configuration.outputs.build_number }}
+      IOS_TEAM_ID: ${{ vars.IOS_TEAM_ID }}
+      IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'com.zongce.jicun.ios' }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Select an installed stable Xcode with iOS 26 SDK or newer
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, os, pathlib, re
+          candidates = []
+          for path in glob.glob('/Applications/Xcode_*.app'):
+              match = re.fullmatch(r'Xcode_(\d+)\.(\d+)(?:\.(\d+))?\.app', pathlib.Path(path).name)
+              if match and int(match[1]) >= 26:
+                  candidates.append((tuple(int(part or 0) for part in match.groups()), path))
+          if not candidates:
+              raise SystemExit('Runner 没有可用的正式版 Xcode 26+，请更新 macOS runner 镜像。')
+          chosen = max(candidates)[1] + '/Contents/Developer'
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as output:
+              output.write('DEVELOPER_DIR=' + chosen + '\n')
+          print('Selected ' + chosen)
+          PY
+      - name: Archive, sign, validate and upload to App Store Connect
+        shell: bash
+        env:
+          IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_APP_STORE_PROFILE_BASE64: ${{ secrets.IOS_APP_STORE_PROFILE_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: bash ios/scripts/release-testflight.sh
+      - name: Keep the submitted IPA and debug symbols for this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: jicun-ios-${{ needs.configuration.outputs.version }}-${{ needs.configuration.outputs.build_number }}
+          path: |
+            ${{ runner.temp }}/jicun-ios-export/*.ipa
+            ${{ runner.temp }}/jicun-ios-archive/Jicun.xcarchive/dSYMs/
+          if-no-files-found: error
+          retention-days: 7

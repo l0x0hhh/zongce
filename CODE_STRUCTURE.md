@@ -1,10 +1,36 @@
+<!-- 代码定位说明：安卓模块、独立 iOS 工程，以及 Windows 发起的苹果云端发布入口。 -->
 # 代码结构说明
 
 本文档用于快速定位 `zongce-android` 的代码模块。修改功能前，建议先根据下表找到对应层级，再检查相关测试和调用链。
 
 每次开发会话开始前，请先阅读根目录的 `VERSION_HISTORY.md`，确认当前版本、已有更新、验证状态和未提交改动。
 
-## 整体调用关系
+## iPhone 原生工程（ios/）
+
+`ios/Jicun.xcodeproj` 是独立的 SwiftUI 工程，最低部署 iOS 17，Swift 5 语言模式，无第三方依赖。安卓 Gradle 模块与发布配置未改动。当前只交付开发源码，按用户要求未运行编译、模拟器或测试。
+
+调用关系：`JicunApp` → `CaptureScreen` / `RecordBrowser` / `EntryScreen` / `ExportScreen` → 共享的 `RecordStore`。记录和原图落在本机 Application Support；写入、删除和导出通过同一修改闸门串行处理。
+
+| 文件 | 职责 |
+|---|---|
+| `ios/Jicun/AwardRecord.swift` | 与安卓对应的获奖字段、五育、照片暂存模型 |
+| `ios/Jicun/RecordStore.swift` | 本地 JSON 原子提交、坏数据保护、提交后按引用删图、导出锁 |
+| `ios/Jicun/PhotoStore.swift` | 原件哈希、备份排除、ImageIO 缩略图、EXIF 与 JPG 转码 |
+| `ios/Jicun/PhotoPicker.swift` | 系统相册、相机、Quick Look 与系统分享桥接 |
+| `ios/Jicun/JicunApp.swift` | 应用入口、四个标签页、数据加载失败保护 |
+| `ios/Jicun/RecordScreens.swift` | 存证首页、记录筛选、成果统计、多选删除 |
+| `ios/Jicun/EntryScreen.swift` | 录入 / 编辑、日期确认和未保存照片生命周期 |
+| `ios/Jicun/ExportScreen.swift` | 体检、提醒确认、导出进度和分享；记录变化使体检失效 |
+| `ios/Jicun/ExportRules.swift` | 日期 / 学年、文件名和唯一导出范围判定 |
+| `ios/Jicun/ZipExporter.swift` | 照片落位、重名去重、清单、.part 完成后改名 |
+| `ios/Jicun/ZipWriter.swift` | UTF-8 ZIP32 / STORE 写入、CRC32、目录和容量保护 |
+| `ios/JicunTests/JicunTests.swift` | 固定学年、导出格式和文件删除安全的回归源码，未执行 |
+
+工程、资源、隐私配置与全部文件清单见 [ios/README.md](ios/README.md)。Windows 端通过 `.github/workflows/ios-testflight.yml` 手动发起 macOS 云端发布：`ios/scripts/check-release-config.py` 做不编译的前置检查，`ios/scripts/release-testflight.sh` 负责临时签名、归档、导出、验证与上传。操作步骤见 [ios/WINDOWS_RELEASE.md](ios/WINDOWS_RELEASE.md)。
+
+当前尚未开通苹果开发者计划，因此没有签名上传或有效 TestFlight 安装链接；官网独立仓库的 `public/downloads/ios.json` 保持筹备状态。无需本地 Mac，实际苹果编译与签名由具备凭证的云端 macOS 执行。
+
+## 整体调用关系（Android）
 
 ```text
 MainActivity

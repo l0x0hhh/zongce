@@ -1,0 +1,16 @@
+# 苹果端本机设置、构建输出及 Windows 生成的私钥 / 签名材料不进入版本控制。
+signing/
+DerivedData/
+build/
+**/xcuserdata/
+*.xcuserstate
+*.ipa
+*.xcarchive
+*.dSYM/
+*.mobileprovision
+*.p12
+*.cer
+*.key
+*.p8
+*.csr
+*.certSigningRequest

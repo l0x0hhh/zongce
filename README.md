@@ -1,3 +1,4 @@
+<!-- 平台状态说明：安卓安装方式保留，iPhone 原生工程目前为未编译、未发布的开发源码。 -->
 # 暨存
 
 > 把每一份努力存下来。
@@ -7,6 +8,14 @@
 无需注册或登录，记录和照片保存在手机本地，日常录入、查看和导出可以离线完成。
 
 **[官网下载](https://l0x0hhh.github.io/JICUN/)** · [GitHub Releases](https://github.com/l0x0hhh/zongce/releases/latest) · [问题反馈](https://github.com/l0x0hhh/zongce/issues) · [English](README.en.md)
+
+## iPhone 版开发中
+
+仓库已新增 **iOS 17 及以上**的独立 SwiftUI 原生工程，包含存证、记录管理、成果回看和材料导出流程的源码。当前尚未编译、真机验收或分发，没有 TestFlight / App Store 安装链接；安卓官网中的 APK 不能安装到 iPhone。
+
+苹果端采用 **Windows 开发 → GitHub macOS 云端签名打包 → TestFlight → iPhone 测试** 路线，无需拥有本地 Mac。手动工作流、账号与签名材料的准备见 [Windows 发布说明](ios/WINDOWS_RELEASE.md)；当前尚未开通苹果开发者计划，未执行签名上传。
+
+功能范围、文件结构与后续验收见 [iPhone 版说明](ios/README.md)，隐私说明见 [ios/PRIVACY.md](ios/PRIVACY.md)。两端材料分别保存在各自设备，不自动同步。
 
 ## 下载安装
 
