@@ -99,8 +99,47 @@ Get-Content -LiteralPath 'ios/signing/AuthKey_你的KeyID.p8' -Raw | Set-Clipboa
 
 苹果上传成功不会自动把官网切为“可安装”，必须完成处理、测试组、审核和公开邀请验证。官网不提供 IPA 直接安装，也不将 iPhone 用户引向安卓 APK。
 
+## 本轮文件改动清单
+
+在此前已有的 iOS 原生源码基础上，本轮涉及以下发布和官网文件；原生应用的完整文件列表仍见 [README.md](README.md)。
+
+App 仓库 `zongce`：
+
+| 文件 | 本轮改动 |
+|---|---|
+| `.github/workflows/ios-testflight.yml` | 新增手动配置检查和 macOS 签名上传流程 |
+| `ios/scripts/check-release-config.py` | 新增不编译的配置检查 |
+| `ios/scripts/release-testflight.sh` | 新增临时签名、归档、验证、上传和清理脚本 |
+| `ios/WINDOWS_RELEASE.md` | 新增本操作说明与文件清单 |
+| `ios/.gitignore` | 排除 Windows 生成的签名私钥和证书文件 |
+| `ios/README.md` | 补充 Windows 云端路线和新脚本定位 |
+| `README.md` | 补充 Windows 发布说明入口 |
+| `CODE_STRUCTURE.md` | 补充工作流与发布脚本职责 |
+| `VERSION_HISTORY.md` | 记录账号、云端流程和官网实际交付边界 |
+
+官网仓库 `JICUN`：
+
+| 文件 | 本轮改动 |
+|---|---|
+| `src/App.tsx` | 双平台入口、苹果状态读取、到期后禁用邀请 |
+| `src/i18n.ts` | 中英文平台和内测状态文案 |
+| `src/styles.css` | 两个平台卡片、按钮与窄屏布局 |
+| `src/ios-release.mjs` | 新增网站和部署共用的元数据解析器 |
+| `src/ios-release.d.mts` | 新增解析器类型声明 |
+| `public/downloads/ios.json` | 新增苹果发布状态；当前保持筹备 |
+| `public/ios-privacy.html` | 新增中英文公开苹果隐私页 |
+| `scripts/validate-ios-config.mjs` | 新增部署前苹果配置校验 |
+| `.github/workflows/deploy-pages.yml` | 部署前校验，以及线上 JSON / 隐私页精确哈希验证 |
+| `scripts/subset-fonts.py` | 新增不启动网站的源码收字模式 |
+| `public/fonts/noto-sans-sc.woff2` | 补齐中英文新文案的自托管字体 |
+| `README.md` | 补充苹果状态配置、字体生成和上线说明 |
+
 ## 当前执行边界
 
-本次用户要求不做本地编译验证；当前还没有苹果开发者会员，因此没有运行苹果签名 / 上传、没有产生有效 TestFlight 邀请。工作流是可供之后手动执行的配置，真实交付应以 Actions、App Store Connect 和 iPhone 安装结果分别记录。
+本次用户要求不做本地编译验证；当前还没有苹果开发者会员，因此没有运行苹果签名 / 上传、没有产生有效 TestFlight 邀请。工作流已推送到 GitHub 并启用，签名发布仍需账号与凭证；真实交付应以 Actions、App Store Connect 和 iPhone 安装结果分别记录。
+
+App 源码与云端发布配置已通过提交 `7ed0318` 推送。已手动执行 [配置检查 38886814883](https://github.com/l0x0hhh/zongce/actions/runs/38886814883)：`configuration` 任务成功，`release` 任务跳过。本次没有执行苹果编译、签名或上传；配置检查的绿色状态不表示已具备苹果分发资格。
+
+官网改动提交为 `fcec51d`，GitHub Pages [部署 38886443053](https://github.com/l0x0hhh/JICUN/actions/runs/38886443053) 已成功完成；已回读线上主页资源、苹果 JSON 与公开隐私页。官网当前显示苹果内测准备状态，未开放安装邀请。
 
 参考：[GitHub macOS 签名](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications)、[Apple 上传构建](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)、[Apple 代码签名证书](https://developer.apple.com/documentation/technotes/tn3161-inside-code-signing-certificates)。

@@ -28,6 +28,14 @@
 - 官网仓库新增独立苹果配置、双平台卡片、TestFlight 官方链接限制、到期隐藏和中英隐私页；当前是“内测准备中”，不会把 iPhone 用户带到 APK。公开邀请审核并验证安装之后才启用苹果安装入口。
 - 当前没有开发者资格、有效分发凭证或公开邀请，因此没有执行苹果签名上传或宣称 TestFlight 已交付。本地仍不运行应用编译和测试；官网上线所需构建由现有 Pages 部署工作流执行。
 
+### 云端与官网交付结果
+
+- App 源码与手动云端发布流程已推送，提交 `7ed0318`；工作流在 GitHub 处于 active 状态。
+- 手动配置检查 run `38886814883` 已完成：`configuration` 成功、`release` 跳过。没有执行苹果编译、签名、IPA 导出或 TestFlight 上传。
+- 官网提交 `fcec51d` 的 Pages run `38886443053` 已成功完成，部署过程中的网站构建与线上哈希检查通过。
+- 匿名回读官网主页资源，确认包含苹果入口与 TestFlight 状态加载逻辑；线上 `downloads/ios.json` 为 `preparing`，公开 `ios-privacy.html` 可访问。
+- 本轮发布 / 官网文件改动清单见 `ios/WINDOWS_RELEASE.md`；下一步由用户开通 Apple Developer Program，并在自己的 GitHub Secrets 中配置签名材料。当前没有可安装的 iPhone 内测版本。
+
 ### 原生源码
 
 - 用户已同意新增独立 iPhone App；在现有仓库的 `ios/` 中创建 SwiftUI 原生工程，安卓运行代码、Gradle 配置和版本号保持原状。
