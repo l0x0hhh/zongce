@@ -1,4 +1,4 @@
-// 内置中文识别模型，允许离线录入，发布包仍裁剪未使用的代码和资源。
+// Android 1.6.0 内置中文识别模型，正式版版本码与签名由发布流程提供。
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -15,8 +15,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = providers.gradleProperty("releaseVersionCode").orElse("2").get().toInt()
-        // v1.5.7：修复快速录入旧预览，并补齐成果组件的 PNG 预览。
-        versionName = providers.gradleProperty("versionName").orElse("1.5.7").get()
+        versionName = providers.gradleProperty("versionName").orElse("1.6.0").get()
     }
 
     // 本地没有签名参数时仍可构建 release；CI 通过 GitHub Secrets 注入正式签名。

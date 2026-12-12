@@ -1,4 +1,4 @@
-<!-- 本节的自动识别和备份说明适用于 Android 开发版。 -->
+<!-- 自动识别和备份适用于 Android 1.6.0 起的版本。 -->
 # Jicun · 暨存
 
 > Keep a record of every effort.
@@ -32,7 +32,7 @@ Requires **Android 8.0 or later**. The app interface is currently in Simplified 
 
 ### 1. Add a certificate
 
-On **拍摄** (Capture), take a photo or tap **从相册选择** (Choose from gallery). The Android development build reads the first photo on your device. The bundled Chinese text recognition model works offline from first use.
+On **拍摄** (Capture), take a photo or tap **从相册选择** (Choose from gallery). Starting with version 1.6.0 for Android, Jicun reads the first photo on your device. The bundled Chinese text recognition model works offline from first use.
 
 Review the suggested category, award name, date and optional details, then tap **保存** (Save). For a multi-page certificate, use **添加照片** (Add photos) to keep its pages together. Tap a thumbnail to switch the recognition source. **撤销** (Undo) removes suggestions. Saved values, manual edits and fields you cleared are protected. You can type while recognition runs. Jicun discards the raw transcript.
 
@@ -57,7 +57,7 @@ Deleting records and their associated photos requires confirmation. There is no 
 
 Jicun organises your materials; you still need to enter information and upload images to the school system yourself. Your school's current notices determine eligibility, categories, and file format and size requirements.
 
-### 4. Back up and restore (Android development build)
+### 4. Back up and restore (Jicun 1.6.0 or later for Android)
 
 1. Under **导出** (Export), open **备份与恢复** (Backup and restore) and choose **创建备份** (Create backup). Save the `.jicun` file outside the app. It includes records from all years, notes, text-only entries and one copy of each shared original photo.
 2. On the receiving device, choose **从备份恢复** (Restore from backup). Review the counts before tapping **确认合并** (Confirm merge). Existing entries stay intact. Matching fields, photo contents, photo order and capture dates count as a match. Repeated copies are matched one for one. Changed versions become separate entries.
