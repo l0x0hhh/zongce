@@ -1,3 +1,4 @@
+// 验证日期选择器在学年交界处始终读写同一个日历日。
 package com.zongce.app.core
 
 import org.junit.Assert.assertEquals
@@ -6,6 +7,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AcademicYearTest {
+    @Test
+    fun pickerUsesUtcMidnightAtYearBoundary() {
+        val septFirst = java.time.Instant.parse("2026-09-01T00:00:00Z").toEpochMilli()
+        assertEquals(septFirst, AcademicYear.pickerMillis("2026-09-01"))
+        assertEquals("2026-09-01", AcademicYear.pickerDate(septFirst))
+        assertEquals("2026-08-31", AcademicYear.pickerDate(septFirst - 1))
+        assertTrue(AcademicYear.belongsTo(AcademicYear.pickerDate(septFirst), "2026-2027"))
+    }
+
     // 学年按每年 9 月 1 日滚动，日期本身决定归属。
     @Test
     fun dateAfterSeptemberBelongsToTheAcademicYearStartingThatYear() {

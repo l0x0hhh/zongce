@@ -1,4 +1,4 @@
-// 记录域 ViewModel：记录、多选、删除与学年偏好；组件指定学年从实际数据校验后应用。
+// 保存状态绑定录入会话，写入、删除与备份共用互斥锁，避免并发操作误删照片。
 // 由原 AppViewModel 按功能域拆出（见 docs/design/architecture-refactor-step1-vm-split.md）：
 // 删除相关的一切（RecordDeletion、YearDeletePromptGate、deleting、deleteMessages）都内聚在本类，
 // 不跨 VM 拆散 —— 闸门状态分裂正是 v1.4.0 之前出竞态的重灾区。
@@ -12,13 +12,15 @@ import androidx.lifecycle.viewModelScope
 import com.zongce.app.core.AcademicYear
 import com.zongce.app.data.AchievementYearStore
 import com.zongce.app.data.AppDatabase
-import com.zongce.app.data.AwardPhoto
 import com.zongce.app.data.AwardRecord
 import com.zongce.app.data.PhotoStore
 import com.zongce.app.data.RecordDeletion
+import com.zongce.app.data.RecordSave
 import com.zongce.app.data.RecordWithPhotos
 import com.zongce.app.data.YearDeletePromptGate
+import com.zongce.app.data.recordWrites
 import com.zongce.app.widget.WidgetRefresh
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -31,10 +33,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
-data class ImportFailure(val uri: Uri, val message: String)
+data class RecordSaveState(val session: String, val saving: Boolean, val error: String? = null)
 
 /**
  * 导出后「删除这一学年？」的询问内容。
@@ -50,6 +53,11 @@ class RecordViewModel(app: Application) : AndroidViewModel(app) {
 
     private val dao = AppDatabase.get(app).awardDao()
     private val photoStore = PhotoStore(app)
+    private val saver = RecordSave(
+        dao = dao,
+        deleteFiles = { photoStore.deleteAll(it) },
+        onCleanupFailure = { Log.w("RecordSave", "无法清理未引用的照片，已保留文件", it) }
+    )
 
     /**
      * 删除的唯一入口。单条 / 多选 / 整个学年三条路径都只经过它 ——
@@ -87,58 +95,49 @@ class RecordViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun loadRecord(id: Long): RecordWithPhotos? = dao.byId(id)
 
-    /**
-     * 保存一条记录。
-     * @param newUris 本次新拍/新选的照片
-     * @param removedIds 本次被删除的旧照片 id
-     */
+    private val _saveState = MutableStateFlow<RecordSaveState?>(null)
+    val saveState: StateFlow<RecordSaveState?> = _saveState.asStateFlow()
+
+    @Volatile
+    private var savedSession: String? = null
+
+    /** 点击时立即占用保存状态。页面重建可以继续观察，同一会话成功后不再重复提交。 */
     fun saveRecord(
+        session: String,
         record: AwardRecord,
         newUris: List<Uri>,
-        removedIds: List<Long>,
-        onSaved: (List<ImportFailure>) -> Unit
+        removedIds: List<Long>
     ) {
+        val previous = _saveState.value
+        if (previous?.saving == true || savedSession == session) return
+        if (!_saveState.compareAndSet(previous, RecordSaveState(session, saving = true))) return
+        val sources = newUris.toList()
+        val removed = removedIds.toList()
         viewModelScope.launch(Dispatchers.IO) {
-            val failures = mutableListOf<ImportFailure>()
-            val id = if (record.id == 0L) {
-                dao.insertRecord(record.copy(updatedAt = System.currentTimeMillis()))
-            } else {
-                dao.updateRecord(record.copy(updatedAt = System.currentTimeMillis()))
-                record.id
-            }
-
-            // 移除旧照片也守同一条顺序，但两件事的先后不能搞混：
-            //   · fileName 必须在 DELETE **之前**抓住 —— 它是"删行之前的事实"，
-            //     放到删行之后就得从一条刚被删过的缓存里反查，取不取得到全看 Room 的
-            //     失效通知有没有先到（竞态），取不到就是孤儿文件永久泄漏；
-            //   · photoReferenceCount 才必须在 DELETE **之后**重查 ——
-            //     它是"删行之后的状态"，用旧快照数会误删仍被引用的照片。
-            // 至于"先删行、后删文件"：DB 一旦失败就变成"行还在、文件没了"的永久缺图，
-            // 反过来最坏只是残留孤儿文件，无害。
-            if (removedIds.isNotEmpty()) {
-                val names = removedIds.mapNotNull { dao.photoFileName(it) }.toSet()
-                dao.deletePhotos(removedIds)
-                val orphan = names.filter { dao.photoReferenceCount(it) == 0 }
-                photoStore.deleteAll(orphan)
-            }
-
-            if (newUris.isNotEmpty()) {
-                val photos = newUris.mapNotNull { uri ->
-                    try {
-                        val (fileName, takenAt) = photoStore.import(getApplication(), uri)
-                        AwardPhoto(recordId = id, fileName = fileName, takenAt = takenAt)
-                    } catch (e: Exception) {
-                        failures += ImportFailure(uri, e.message ?: "无法读取照片")
-                        null
-                    }
+            val error = try {
+                recordWrites.withLock {
+                    saver.save(record, sources, removed) { photoStore.import(getApplication(), it) }
+                    savedSession = session
+                    WidgetRefresh.refresh(getApplication())
                 }
-                if (photos.isNotEmpty()) dao.insertPhotos(photos)
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RecordSave.ImportFailure) {
+                "第 ${e.number} 张新增照片导入失败，本次未保存，请重新选择照片或检查手机剩余空间"
+            } catch (_: NoSuchElementException) {
+                "这条记录已被删除，请返回记录页查看"
+            } catch (e: Exception) {
+                Log.w("RecordSave", "保存失败", e)
+                "未能保存记录，请检查手机剩余空间后重试"
             }
-
-            WidgetRefresh.refresh(getApplication())
-
-            withContext(Dispatchers.Main) { onSaved(failures) }
+            _saveState.value = RecordSaveState(session, saving = false, error = error)
         }
+    }
+
+    fun consumeSave(session: String) {
+        val current = _saveState.value ?: return
+        if (current.session == session && !current.saving) _saveState.compareAndSet(current, null)
     }
 
     // ---------- 多选态（成果页，P0-1）----------
@@ -164,15 +163,6 @@ class RecordViewModel(app: Application) : AndroidViewModel(app) {
      */
     private val _deleteMessages = MutableSharedFlow<String>(extraBufferCapacity = 1, replay = 0)
     val deleteMessages: SharedFlow<String> = _deleteMessages.asSharedFlow()
-
-    /**
-     * 删除幂等标志位（P1-3）。
-     * 连点「删除」时只放行第一次：删除是破坏性操作，重复执行没有第二次的意义，
-     * 而第二次执行时选择集可能已经被第一次的 Flow 刷新清空，反而会删错范围。
-     * 与 update 域里的 silentCheckRunning 同理，全部在主线程读写（调用方都是 UI 点击）。
-     */
-    @Volatile
-    private var deleteRunning = false
 
     /** 进入多选模式（标题行「选择」）。进入即清空上一轮选择集。 */
     fun enterSelectionMode() {
@@ -201,91 +191,52 @@ class RecordViewModel(app: Application) : AndroidViewModel(app) {
         _selectedIds.value = ids.toSet()
     }
 
-    /**
-     * 删除一条记录。走 RecordDeletion 的唯一管线，与多选、整学年删除同一套顺序语义。
-     *
-     * 旧实现是「先删文件、后删库」：DB 一旦失败，文件已经没了而记录还在 —— 永久缺图、不可逆。
-     * 现在反过来，最坏结果只是残留几个孤儿文件（无害），绝不会丢照片。
-     */
-    fun deleteRecord(item: RecordWithPhotos) {
-        if (deleteRunning) return
-        deleteRunning = true
-        _deleting.value = true
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                // 与另两条路径一致：执行这一刻重新查库。用 UI 传来的快照算照片数的话，
-                // 用户在这条记录上刚加过照片而列表还没刷新时，Toast 会少报。
-                val fresh = dao.byId(item.record.id) ?: item
-                reportDeletion(deletion.delete(listOf(fresh)))
-                WidgetRefresh.refresh(getApplication())
-            } catch (e: Exception) {
-                reportDeletionFailure(e)
-            } finally {
-                finishDeletion()
-            }
-        }
+    /** 执行删除前重新读库，用户可能刚刚给这条记录添加了照片。 */
+    fun deleteRecord(item: RecordWithPhotos) = launchDeletion {
+        listOfNotNull(dao.byId(item.record.id))
     }
 
-    /**
-     * 批量删除（成果页多选）。幂等：执行中再触发直接 return。
-     *
-     * @param ids 本次要删的记录 id（UI 传当前学年可见范围里被选中的那些）
-     */
     fun deleteSelected(ids: List<Long>) {
-        if (deleteRunning || ids.isEmpty()) return
-        deleteRunning = true
-        _deleting.value = true
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                // 作用域在执行这一刻重新查库：界面传来的列表快照可能已经过期，
-                // 拿过期快照算照片数会让"将删除 M 张照片"和实际删掉的不一致。
-                val all = dao.allWithPhotos().first()
-                val idSet = ids.toSet()
-                val records = all.filter { it.record.id in idSet }
-                reportDeletion(deletion.delete(records))
-                WidgetRefresh.refresh(getApplication())
-                exitSelectionMode()
-            } catch (e: Exception) {
-                reportDeletionFailure(e)
-            } finally {
-                finishDeletion()
-            }
+        if (ids.isEmpty()) return
+        val selected = ids.toSet()
+        launchDeletion(onSuccess = ::exitSelectionMode) {
+            dao.allWithPhotos().first().filter { it.record.id in selected }
         }
     }
 
-    /**
-     * 删除整个学年（导出后确认）。
-     * 作用域**在执行那一刻**按 AcademicYear.inYear 实时算，不用导出时的快照 ——
-     * 导出到确认之间用户可能又删了几条，按快照删会多删或提示错误的条数。
-     */
-    fun deleteYear(year: String) {
-        if (deleteRunning) return
-        deleteRunning = true
-        _deleting.value = true
+    /** 学年删除范围在实际执行时重新计算，只认合法且明确归属的记录。 */
+    fun deleteYear(year: String) = launchDeletion(
+        onFailure = yearDeleteGate::allowRetry,
+        onFinished = ::dismissYearDelete
+    ) {
+        AcademicYear.inYear(dao.allWithPhotos().first(), year) { it.record.awardDate }
+    }
+
+    private fun launchDeletion(
+        onSuccess: () -> Unit = {},
+        onFailure: () -> Unit = {},
+        onFinished: () -> Unit = {},
+        load: suspend () -> List<RecordWithPhotos>
+    ) {
+        if (!_deleting.compareAndSet(false, true)) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val all = dao.allWithPhotos().first()
-                val records = AcademicYear.inYear(all, year) { it.record.awardDate }
-                // 弹窗弹出到用户点确认之间，这一学年可能已经被删空了（例如刚才那条
-                // 多选删除正好覆盖了它）。此时一条"已删除 0 条记录"的 Toast 只会让人
-                // 以为刚才删掉了什么 —— 什么都不做才是对的。
-                if (records.isEmpty()) {
-                    Log.w(DELETION_TAG, "学年 $year 已无记录可删，跳过本次删除")
-                    return@launch
+                recordWrites.withLock {
+                    val records = load()
+                    if (records.isNotEmpty()) {
+                        reportDeletion(deletion.delete(records))
+                        WidgetRefresh.refresh(getApplication())
+                    }
                 }
-                reportDeletion(deletion.delete(records))
-                WidgetRefresh.refresh(getApplication())
+                onSuccess()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 reportDeletionFailure(e)
-                // 失败时放开闸门让用户能再试一次。闸门自己会把三个状态全部清干净，
-                // 所以下一次询问仍要"重新分享并回来"才触发 —— 不会追着用户弹。
-                yearDeleteGate.allowRetry()
+                onFailure()
             } finally {
-                // 学年删除成功后**不重置导出页**：完成页仍展示本次导出结果，
-                // 用户还能再点一次分享或点「导出其他学年」。只清 pending 与弹窗。
-                _yearDeletePrompt.value = null
-                yearDeleteGate.dismiss()
-                finishDeletion()
+                onFinished()
+                _deleting.value = false
             }
         }
     }
@@ -303,11 +254,6 @@ class RecordViewModel(app: Application) : AndroidViewModel(app) {
     private fun reportDeletionFailure(error: Exception) {
         Log.w(DELETION_TAG, "删除失败，数据未改动：${error.message}")
         _deleteMessages.tryEmit(DELETE_FAILED_MESSAGE)
-    }
-
-    private fun finishDeletion() {
-        _deleting.value = false
-        deleteRunning = false
     }
 
     /**
@@ -350,8 +296,7 @@ class RecordViewModel(app: Application) : AndroidViewModel(app) {
      * yearsOf 又永远包含当前学年），否则存储里的学年会被误判成"已不存在"而错误回落。
      */
     suspend fun initialAchievementYear(requestedYear: String? = null): String = withContext(Dispatchers.IO) {
-        val items = dao.allWithPhotos().first()
-        val years = AcademicYear.yearsOf(items.map { it.record.awardDate })
+        val years = AcademicYear.yearsOf(dao.awardDates())
         if (requestedYear != null) requestedYear.takeIf { it in years } ?: AcademicYear.LABEL
         else AchievementYearStore.current(getApplication(), years)
     }
@@ -384,7 +329,7 @@ class RecordViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun onReturnedFromShare() {
         // 删除进行中时不问：此刻没有可问的东西，问了也只会和正在跑的删除打架。
-        if (deleteRunning) return
+        if (_deleting.value) return
         yearDeleteGate.onReturnedFromShare()
     }
 

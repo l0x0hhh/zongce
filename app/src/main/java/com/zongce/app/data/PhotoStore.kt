@@ -1,7 +1,4 @@
-// 负责照片导入、文件存在性检查和私有目录文件操作。
-//
-// 删文件这件事只由 RecordDeletion 在"确认 0 引用"后发起 —— 本类不判断引用，
-// 也不许被别处直接拿来清照片（跨学年共用同一张照片时，误删是不可逆的丢证材料）。
+// 录入与恢复均从私有目录复用同内容的原图，清理前由调用方核对数据库引用。
 package com.zongce.app.data
 
 import android.content.Context
@@ -9,12 +6,10 @@ import android.net.Uri
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
-import java.io.FileOutputStream
-import java.security.MessageDigest
 
 /**
  * 照片仓库：原图存 App 私有目录 filesDir/photos/，
- * 文件名用内容哈希前 8 位 + 原始扩展名（防重名），导出时才映射成规范名。
+ * 文件名沿用内容哈希前 8 位 + 扩展名，遇到同名不同图才加后缀，导出时映射成规范名。
  * 原图永久保留，不提示清理（v1.4 决策：存储比后悔便宜）。
  */
 class PhotoStore(context: Context) {
@@ -30,14 +25,16 @@ class PhotoStore(context: Context) {
      * @return Pair(存储文件名, EXIF 拍摄日期 yyyy-MM-dd 或空)
      */
     fun import(context: Context, uri: Uri): Pair<String, String> {
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw IllegalStateException("无法读取照片")
-        val hash = MessageDigest.getInstance("MD5")
-            .digest(bytes).joinToString("") { "%02x".format(it) }.take(8)
-        val ext = guessExt(context, uri)
-        val fileName = "$hash$ext"
-        File(dir, fileName).writeBytes(bytes)
-        return fileName to readTakenAt(File(dir, fileName))
+        val file = PhotoImport.store(dir, guessExt(context, uri)) {
+            context.contentResolver.openInputStream(uri)
+        }
+        return file.name to readTakenAt(file)
+    }
+
+    internal fun restore(fileName: String, source: File, onCreated: (String) -> Unit): String {
+        val extension = fileName.substringAfterLast('.').lowercase()
+        require(extension.length in 1..5 && extension.all { it in 'a'..'z' })
+        return PhotoImport.store(dir, ".$extension", onCreated) { source.inputStream() }.name
     }
 
     /**

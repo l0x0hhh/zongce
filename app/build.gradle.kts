@@ -1,4 +1,4 @@
-// Android 构建配置：v1.5.7 同步系统选择器组件预览，正式签名和版本码由 CI 注入。
+// 内置中文识别模型，允许离线录入，发布包仍裁剪未使用的代码和资源。
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -39,7 +39,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             val releaseSigning = signingConfigs.getByName("release")
             if (releaseSigning.storeFile != null) signingConfig = releaseSigning
             buildConfigField(
@@ -95,6 +96,7 @@ dependencies {
 
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
 
     // 桌面小组件：Glance 是 Compose 风格写 AppWidget 的官方适配层（见 docs/adr/0001）。
     // 1.1.0 → 1.2.0：只有 1.2.0 才有 providePreview / previewSizeMode /

@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 暨存品牌与组件文案：学年选择、收起状态和查看全部入口。 -->
+<!-- 暨存品牌与桌面组件文案，成果统计使用完整句式。 -->
 <resources>
     <string name="app_name">暨存</string>
-    <string name="app_slogan">暨存，把每一份努力存下来</string>
 
     <!-- 桌面小组件之一（快速录入）：label 出现在桌面组件选择器里，description 是系统给的说明文案。 -->
     <string name="widget_label">暨存 · 快速录入</string>
@@ -23,10 +22,6 @@
     <string name="achievement_widget_selected">已选 ✓</string>
     <string name="achievement_widget_summary">%1$d 条成果 · 覆盖 %2$d 育</string>
     <string name="achievement_widget_view_all">查看全部 ›</string>
-    <string name="achievement_widget_stat_count">条成果</string>
-    <string name="achievement_widget_stat_cover_prefix">覆盖</string>
-    <string name="achievement_widget_stat_cover_suffix">育</string>
-    <string name="achievement_widget_more">共 %1$d 条 · 查看全部</string>
     <string name="achievement_widget_empty_title">%1$s 学年还没有记录</string>
     <string name="achievement_widget_empty_hint">拍下证书，它就会出现在这里</string>
     <string name="achievement_widget_unnamed">未填写获奖名称</string>

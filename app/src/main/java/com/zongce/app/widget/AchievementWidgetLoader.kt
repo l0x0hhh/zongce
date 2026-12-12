@@ -1,4 +1,4 @@
-// 组件的数据装载：一次快照同时提供学年、选择器状态和成果内容。
+// 成果组件只截取部分记录用于预览，统计数字仍按所选学年的全部记录计算。
 //
 // 为什么不做 Flow 订阅：provideGlance 跑在 WorkManager 的 CoroutineWorker 里，
 // provideContent 后会话时间有限，组件不持续订阅数据库。
@@ -41,8 +41,6 @@ data class AchievementWidgetSnapshot(
     val coveredWuyu: Int,
     /** 已排序 + 已截断 ≤ WIDGET_MAX_ROWS */
     val rows: List<AchievementWidgetRow>,
-    /** 是否超出上限（决定底部 L2 文案） */
-    val hasMore: Boolean,
     val yearPickerVisible: Boolean = false
 ) {
     companion object {
@@ -58,8 +56,7 @@ data class AchievementWidgetSnapshot(
                 year = AcademicYear.LABEL,
                 recordCount = 0,
                 coveredWuyu = 0,
-                rows = emptyList(),
-                hasMore = false
+                rows = emptyList()
             )
     }
 }
@@ -110,7 +107,6 @@ object AchievementWidgetLoader {
             recordCount = ofYear.size,
             coveredWuyu = ofYear.map { it.wuyu }.filter { it.isNotBlank() }.distinct().count(),
             rows = rows,
-            hasMore = ofYear.size > rows.size,
             yearPickerVisible = state?.get(AchievementWidgetState.yearPickerVisible) ?: false
         )
     }

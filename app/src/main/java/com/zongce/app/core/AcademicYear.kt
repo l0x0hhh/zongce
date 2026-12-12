@@ -1,6 +1,9 @@
+// 日期选择器以 UTC 午夜表示日历日，确保本地时区不会改变获奖日期和学年。
 package com.zongce.app.core
 
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 
 /** 学年归属规则：每年 9 月 1 日自动滚动，合法日期只提示归属、不阻塞录入。 */
 object AcademicYear {
@@ -20,12 +23,11 @@ object AcademicYear {
     val LABEL: String
         get() = targetLabel()
 
-    /** 保留页面现有调用，但窗口由当前目标学年动态推导。 */
-    val START: String
-        get() = windowFor(LABEL).first.toString()
+    fun pickerMillis(date: String): Long =
+        LocalDate.parse(date).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
 
-    val END: String
-        get() = windowFor(LABEL).second.toString()
+    fun pickerDate(millis: Long): String =
+        Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toString()
 
     fun labelForDate(dateText: String): String = labelFor(LocalDate.parse(dateText))
 

@@ -1,3 +1,4 @@
+// 导航栏随字体增高，图标和标签共用一个无障碍名称。
 // 暨存的液态玻璃底部导航：悬浮圆角、半透明、细描边。
 // 选中反馈是"图标变实心 + 变品牌色" —— iOS 的做法。
 // Material 默认会在选中项后面压一块胶囊色块，那层色块和半透明材质叠在一起会显脏，去掉。
@@ -8,10 +9,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.outlined.List
@@ -50,7 +50,7 @@ fun JicunGlassNavigationBar(
     selectedRoute: String?,
     onSelect: (String) -> Unit
 ) {
-    val shape = RoundedCornerShape(28.dp)
+    val shape = MaterialTheme.shapes.extraLarge
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -73,7 +73,7 @@ fun JicunGlassNavigationBar(
             )
     ) {
         NavigationBar(
-            modifier = Modifier.height(64.dp),
+            modifier = Modifier.heightIn(min = Space.navMin),
             containerColor = Color.Transparent,
             tonalElevation = 0.dp,
             windowInsets = WindowInsets(0, 0, 0, 0)
@@ -82,11 +82,11 @@ fun JicunGlassNavigationBar(
                 val selected = selectedRoute == tab.route
                 NavigationBarItem(
                     selected = selected,
-                    onClick = { onSelect(tab.route) },
+                    onClick = { if (!selected) onSelect(tab.route) },
                     icon = {
                         Icon(
                             if (selected) tab.selectedIcon else tab.icon,
-                            contentDescription = tab.label
+                            contentDescription = null
                         )
                     },
                     label = { Text(tab.label) },

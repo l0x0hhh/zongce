@@ -1,16 +1,10 @@
-// 在导出前拦截字段、学年和底层照片文件问题。
+// 记录数、照片数、检查与打包共用同一份学年范围，日期有误的记录保留给用户修正。
 package com.zongce.app.export
 
 import com.zongce.app.core.AcademicYear
 import com.zongce.app.data.RecordWithPhotos
-import java.io.File
 
-/**
- * 导出前体检。
- * 原则：一旦抄进学校系统就晚了（获奖时间填错要工程师后台改），所以在"不可逆动作"之前设卡。
- */
 object ExportCheck {
-
     enum class Level { BLOCK, WARN }
 
     data class Issue(
@@ -19,110 +13,98 @@ object ExportCheck {
         val message: String
     )
 
-    /**
-     * 本次导出范围内的记录。
-     * 日期缺失或格式非法的记录留在范围内（交给字段检查拦下），跨学年的排除在外。
-     * 导出与体检共用这一份判定 —— 同一个谓词各写一遍，迟早会漂移。
-     */
+    @ConsistentCopyVisibility
+    data class Scope internal constructor(
+        val targetYear: String,
+        val items: List<RecordWithPhotos>,
+        val excludedCount: Int
+    ) {
+        val photoCount = items.sumOf { it.photos.size }
+    }
+
+    // 导出只排除可明确归到其他学年的记录。空日期与无效日期必须留下来阻止漏报。
+    private fun isTarget(item: RecordWithPhotos, targetYear: String): Boolean {
+        val date = item.record.awardDate
+        if (date.isBlank()) return true
+        val year = runCatching { AcademicYear.labelForDate(date) }.getOrNull()
+        return year == null || year == targetYear
+    }
+
     fun targetItems(items: List<RecordWithPhotos>, targetYear: String): List<RecordWithPhotos> =
-        items.filter {
-            it.record.awardDate.isBlank() ||
-                AcademicYear.check(it.record.awardDate).status == AcademicYear.Status.OUT_OF_RANGE ||
-                AcademicYear.belongsTo(it.record.awardDate, targetYear)
-        }
+        items.filter { isTarget(it, targetYear) }
 
-    /** 属于其他评价学年、本次会被过滤掉的记录数。 */
     fun excludedCount(items: List<RecordWithPhotos>, targetYear: String): Int =
-        items.count {
-            it.record.awardDate.isNotBlank() &&
-                AcademicYear.check(it.record.awardDate).status != AcademicYear.Status.OUT_OF_RANGE &&
-                !AcademicYear.belongsTo(it.record.awardDate, targetYear)
-        }
+        items.count { !isTarget(it, targetYear) }
 
-    /**
-     * 体检目标评价学年。
-     * [targetYear] 必须由调用方明确传入：它一旦有默认值，就会随"今天"静默滑动，
-     * 让调用方（尤其是测试）在不自知的情况下换了一个档位。
-     */
+    fun scope(items: List<RecordWithPhotos>, targetYear: String): Scope {
+        val selected = targetItems(items, targetYear)
+        return Scope(targetYear, selected, items.size - selected.size)
+    }
+
     fun run(
         items: List<RecordWithPhotos>,
         targetYear: String,
         photoExists: (String) -> Boolean = { true }
-    ): List<Issue> {
-        val issues = mutableListOf<Issue>()
-        val excluded = excludedCount(items, targetYear)
-        val targets = targetItems(items, targetYear)
+    ): List<Issue> = run(scope(items, targetYear), photoExists)
 
-        if (targets.isEmpty()) {
-            issues += Issue(Level.BLOCK, 0L, "还没有任何记录，没有东西可以导出")
-            return issues
+    fun run(scope: Scope, photoExists: (String) -> Boolean): List<Issue> {
+        if (scope.items.isEmpty()) {
+            val message = if (scope.excludedCount > 0) {
+                "${scope.targetYear} 学年没有记录，请选择其他学年"
+            } else {
+                "还没有记录，请先添加一份证明材料"
+            }
+            return listOf(Issue(Level.BLOCK, 0L, message))
         }
 
-        targets.forEach { item ->
+        val issues = mutableListOf<Issue>()
+        val boundaryWarnings = mutableListOf<Issue>()
+        val files = mutableMapOf<String, Boolean>()
+        var incomplete = 0
+        for (item in scope.items) {
             val r = item.record
-
-            // 1) 缺关键字段 → 无法生成文件名
-            if (r.awardName.isBlank()) {
-                issues += Issue(Level.BLOCK, r.id, "第 ${r.id} 条：缺「获奖名称」，无法生成导出文件名")
+            val title = r.awardName.ifBlank { "记录 ${r.id}" }
+            fun block(message: String) {
+                issues += Issue(Level.BLOCK, r.id, "$title · $message")
             }
+
+            if (r.awardName.isBlank()) block("请填写获奖名称")
             if (r.awardDate.isBlank()) {
-                issues += Issue(Level.BLOCK, r.id, "第 ${r.id} 条：缺「获奖时间」")
+                block("请填写获奖时间")
             } else {
-                // 2) 日期格式错误才阻塞；合法日期按学年自动归属。
-                val c = AcademicYear.check(r.awardDate)
-                if (c.status == AcademicYear.Status.OUT_OF_RANGE) {
-                    issues += Issue(
-                        Level.BLOCK, r.id,
-                        "【获奖时间越界】${r.awardName}（${r.awardDate}）：${c.message}"
+                val check = AcademicYear.check(r.awardDate)
+                when (check.status) {
+                    AcademicYear.Status.OUT_OF_RANGE -> block(check.message)
+                    AcademicYear.Status.BOUNDARY -> boundaryWarnings += Issue(
+                        Level.WARN, r.id, "$title · ${r.awardDate} 是学年边界日，请核对获奖时间"
                     )
+                    AcademicYear.Status.OK -> Unit
                 }
             }
-
-            if (r.wuyu.isBlank()) {
-                issues += Issue(Level.BLOCK, r.id, "第 ${r.id} 条：未选择五育归属，照片不知道放进哪个文件夹")
+            if (r.wuyu.isBlank()) block("请选择五育归属")
+            if (item.photos.isEmpty()) block("请添加证明材料照片")
+            item.photos.forEachIndexed { index, photo ->
+                // 多条记录可共用同一个文件。只查一次磁盘，仍为每条受影响的记录保留编辑入口。
+                if (!files.getOrPut(photo.fileName) { photoExists(photo.fileName) }) {
+                    block("第 ${index + 1} 张照片文件缺失，请移除后重新添加")
+                }
             }
-
-            // 3) 没照片 → 填系统时传什么
-            if (item.photos.isEmpty()) {
-                issues += Issue(Level.BLOCK, r.id, "${r.awardName}：没有任何证明材料照片")
-            }
-            item.photos.filterNot { photoExists(it.fileName) }.forEach { photo ->
-                issues += Issue(
-                    Level.BLOCK,
-                    r.id,
-                    "${r.awardName}：证明材料文件缺失（${photo.fileName}），请重新导入照片"
-                )
-            }
+            if (r.missingFields().isNotEmpty()) incomplete++
         }
 
-        // 4) 待补充字段 → 只提醒
-        val incomplete = targets.count { it.record.missingFields().isNotEmpty() }
         if (incomplete > 0) {
             issues += Issue(
                 Level.WARN, 0L,
-                "有 $incomplete 条记录缺「级别 / 等级 / 角色」，导出的清单会显示「待补充」，建议现在补齐"
+                "$incomplete 条记录缺少级别、等级或角色，清单会标记为「待补充」"
             )
         }
-
-        // 5) 边界日 → 只提醒
-        val boundary = targets.filter {
-            it.record.awardDate.isNotBlank() &&
-                AcademicYear.check(it.record.awardDate).status == AcademicYear.Status.BOUNDARY
-        }
-        boundary.forEach {
-            issues += Issue(
-                Level.WARN, it.record.id,
-                "【边界日】${it.record.awardName}（${it.record.awardDate}）落在学年首尾，请对照证书确认"
-            )
-        }
-
-        if (excluded > 0) {
+        issues += boundaryWarnings
+        if (scope.excludedCount > 0) {
             issues += Issue(
                 Level.WARN, 0L,
-                "另有 $excluded 条记录属于其他评价学年，已从本次 $targetYear 导出中过滤"
+                "另有 ${scope.excludedCount} 条记录属于其他学年，未计入本次导出"
             )
         }
-
         return issues
     }
 

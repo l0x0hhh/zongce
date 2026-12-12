@@ -1,40 +1,37 @@
-// 成果页：按学年回看档案，组件入口的一次性学年请求优先于上次保存的偏好。
-// 学年是学校综测的唯一时间口径，所以它是这一页的主轴 —— 用户来这里的问句
-// 永远是"我这一学年攒下了什么"，而不是"我全部有多少条"。
-//
-// 多选删除（v1.4.0）：选择态与选择集都在 RecordViewModel 里，本页只负责渲染与转发点击。
-// 页面没有自己的 topBar / bottomBar（Scaffold 与 NavHost 在 MainActivity），
-// 所以「选择」按钮进标题行、底部操作条用 Box 覆盖层 —— 不要给本页加 Scaffold，
-// 那会和 MainActivity 的 NavHost padding 打架（双份 contentPadding）。
+// 按学年汇总五育、按记录懒加载，确认删除时只使用当前学年仍可见的选择。
 package com.zongce.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -44,20 +41,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.style.TextAlign
 import com.zongce.app.core.AcademicYear
 import com.zongce.app.data.RecordWithPhotos
-
-/** 选择模式下给列表补的底部留白，避免最后一行被操作条压住。 */
-private val SELECTION_BAR_SPACE = 88.dp
+import com.zongce.app.data.WUYU_LIST
 
 @Composable
 fun AchievementScreen(
@@ -69,208 +68,204 @@ fun AchievementScreen(
     onAddRecord: () -> Unit
 ) {
     val years = remember(items) { AcademicYear.yearsOf(items.map { it.record.awardDate }) }
-    // null 表示初始学年还没从学年偏好读回，展示时临时回落到当前目标学年。
+    // 学年选择器始终包含当前学年，统计时只计算实际有记录的学年。
+    val populatedYears = remember(items) {
+        val current = AcademicYear.LABEL
+        if (items.any { AcademicYear.belongsTo(it.record.awardDate, current) }) years.size
+        else years.size - 1
+    }
     var selectedYear by remember { mutableStateOf<String?>(null) }
     var selectionRevision by remember { mutableIntStateOf(0) }
+    val listState = rememberLazyListState()
 
-    // 组件入口优先使用请求学年，普通打开则读取上次保存的偏好。
+    // 组件的一次性请求优先于偏好，但查库期间用户手动选过的学年优先。
     LaunchedEffect(requestedYear) {
         if (requestedYear == null && selectedYear != null) return@LaunchedEffect
         val revision = selectionRevision
         val initial = vm.initialAchievementYear(requestedYear)
-        // 请求查库期间用户又点了学年时，以最后一次用户操作为准。
         if (selectionRevision == revision && (requestedYear != null || selectedYear == null)) {
             selectedYear = initial
             if (requestedYear != null) {
                 vm.exitSelectionMode()
                 vm.saveAchievementYear(initial)
+                listState.requestScrollToItem(0)
             }
         }
         requestedYear?.let(onYearRequestConsumed)
     }
 
-    // 记录变动后，选中的学年可能已经不在列表里（比如删掉了唯一一条跨学年记录）。
-    // 读回初值之前不做回落：Room 首帧是空列表，会把存储里的学年误判成"已不存在"。
+    // Room 首帧可能为空，读回初值前不做回落。
     LaunchedEffect(years) {
         val current = selectedYear ?: return@LaunchedEffect
-        if (current !in years) selectedYear = years.firstOrNull() ?: AcademicYear.LABEL
+        if (current !in years) {
+            vm.exitSelectionMode()
+            selectedYear = years.firstOrNull() ?: AcademicYear.LABEL
+        }
     }
 
     val year = selectedYear ?: AcademicYear.LABEL
-
-    // 学年过滤走 AcademicYear.inYear（展示 / 多选 / 学年删除三处同一份口径）。
-    // 排序放在过滤之后 —— inYear 保序不重排，排哪一端由展示决定。
     val ofYear = remember(items, year) {
         AcademicYear.inYear(items, year) { it.record.awardDate }
             .sortedByDescending { it.record.awardDate }
     }
-
     val selectionMode by vm.selectionMode.collectAsState()
     val selectedIds by vm.selectedIds.collectAsState()
     val deleting by vm.deleting.collectAsState()
-    var confirmDelete by remember { mutableStateOf(false) }
 
-    // 切学年清空选择集：选择集的意义是"当前学年里的几条"，跨学年留着会让人误删别的学年。
-    LaunchedEffect(year) { vm.clearSelection() }
+    // 保留同学年切页前的勾选，排除已删除或移到其他学年的记录。
+    val yearIds = remember(ofYear, selectionMode) {
+        if (selectionMode) ofYear.mapTo(linkedSetOf<Long>()) { it.record.id } else emptySet()
+    }
+    val checked = remember(yearIds, selectedIds) { selectedIds.intersect(yearIds) }
+    var confirmDelete by remember(year, ofYear, checked) { mutableStateOf(false) }
+    LaunchedEffect(selectionMode, selectedYear, ofYear.isEmpty()) {
+        if (selectionMode && selectedYear != null && ofYear.isEmpty()) vm.exitSelectionMode()
+    }
+    BackHandler(enabled = selectionMode) { if (!deleting) vm.exitSelectionMode() }
 
-    // 删除成功后 VM 会退出选择态，弹窗必须跟着收掉（否则会挂在已消失的选择模式上）。
-    LaunchedEffect(selectionMode) { if (!selectionMode) confirmDelete = false }
-
-    // 返回键优先退出选择态，而不是直接退出页面 —— 用户按下返回时想撤销的是"选择"这个动作。
-    BackHandler(enabled = selectionMode) { vm.exitSelectionMode() }
-
-    Box(modifier = Modifier.fillMaxSize()) {
+    // 操作条由内容决定高度，列表占剩余空间，放大字体也不会盖住最后一条记录。
+    Column(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = Space.page,
-                end = Space.page,
-                top = Space.lg,
-                bottom = if (selectionMode) SELECTION_BAR_SPACE else Space.xxxl
-            ),
-            verticalArrangement = Arrangement.spacedBy(Space.lg)
+            state = listState,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(horizontal = Space.page, vertical = Space.lg)
         ) {
             item {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top
+                    modifier = Modifier.fillMaxWidth().padding(bottom = Space.lg),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("成果", style = MaterialTheme.typography.headlineSmall)
-                        Spacer(Modifier.height(Space.xs))
                         Text(
-                            if (items.isEmpty()) "还没有存入任何记录"
-                            else "共 ${items.size} 条记录 · 跨 ${years.size} 个学年",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            "成果",
+                            style = MaterialTheme.typography.headlineSmall,
+                            modifier = Modifier.semantics { heading() }
                         )
+                        if (populatedYears > 1) {
+                            Spacer(Modifier.height(Space.xs))
+                            Text(
+                                "共 ${items.size} 条记录 · 跨 $populatedYears 个学年",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    // 空学年没有可选项，按钮就不出现 —— 一个点了没反应的按钮比没有按钮更糟。
-                    if (ofYear.isNotEmpty()) {
+                    if (ofYear.isNotEmpty() && !selectionMode) {
                         TextButton(
-                            onClick = {
-                                if (selectionMode) vm.exitSelectionMode() else vm.enterSelectionMode()
-                            },
-                            enabled = !deleting
-                        ) {
-                            Text(if (selectionMode) "取消" else "选择")
+                            onClick = vm::enterSelectionMode,
+                            enabled = !deleting && selectedYear != null
+                        ) { Text("选择") }
+                    }
+                }
+            }
+            item {
+                YearPicker(years, year) { next ->
+                    selectionRevision++
+                    if (next != year) vm.clearSelection()
+                    selectedYear = next
+                    vm.saveAchievementYear(next)
+                }
+            }
+            if (ofYear.isEmpty()) {
+                item { EmptyYear(year, onAddRecord) }
+            } else {
+                item { YearSummary(ofYear) }
+                itemsIndexed(
+                    items = ofYear,
+                    key = { _, item -> item.record.id },
+                    contentType = { _, _ -> "achievement" }
+                ) { index, item ->
+                    val id = item.record.id
+                    GroupedRow(index, ofYear.lastIndex) {
+                        RecordRow(item, selectionMode, id in checked) {
+                            if (selectionMode) vm.toggleSelected(id) else onOpenRecord(id)
                         }
                     }
                 }
             }
-
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(Space.sm)
-                ) {
-                    years.forEach { year ->
-                        JicunChip(
-                            text = year,
-                            selected = year == selectedYear,
-                            onClick = {
-                                selectionRevision += 1
-                                selectedYear = year
-                                // 写入学年偏好（成果页自己的 UI 偏好，杀 App 重开仍停在这个学年）。
-                                // 只在点击时触发一次，不在重组路径上。
-                                vm.saveAchievementYear(year)
-                            }
-                        )
-                    }
-                }
-            }
-
-            item { YearSummary(records = ofYear, year = year) }
-
-            if (ofYear.isEmpty()) {
-                item { EmptyYear(year = year, onAddRecord = onAddRecord) }
-            } else {
-                item {
-                    RecordGroup(
-                        records = ofYear,
-                        selectionMode = selectionMode,
-                        selectedIds = selectedIds,
-                        onToggle = vm::toggleSelected,
-                        onOpen = onOpenRecord
-                    )
-                }
-            }
         }
-
-        if (selectionMode) {
+        if (selectionMode && yearIds.isNotEmpty() && selectedYear != null) {
+            val allChecked = checked.size == yearIds.size
             SelectionBar(
-                selectedCount = selectedIds.size,
+                selectedCount = checked.size,
+                allChecked = allChecked,
                 deleting = deleting,
-                modifier = Modifier.align(Alignment.BottomCenter),
-                onSelectAll = { vm.selectAll(ofYear.map { it.record.id }) },
+                onCancel = vm::exitSelectionMode,
+                onToggleAll = {
+                    if (allChecked) vm.clearSelection() else vm.selectAll(yearIds.toList())
+                },
                 onDelete = { confirmDelete = true }
             )
         }
     }
 
-    if (confirmDelete) {
-        val photoCount = ofYear.filter { it.record.id in selectedIds }.sumOf { it.photos.size }
+    if (confirmDelete && checked.isNotEmpty()) {
+        val photoCount = ofYear.sumOf { if (it.record.id in checked) it.photos.size else 0 }
         DeleteConfirmDialog(
-            recordCount = selectedIds.size,
+            year = year,
+            recordCount = checked.size,
             photoCount = photoCount,
             deleting = deleting,
-            onConfirm = { vm.deleteSelected(selectedIds.toList()) },
+            onConfirm = { vm.deleteSelected(checked.toList()) },
             onDismiss = { confirmDelete = false }
         )
     }
 }
 
-/**
- * 底部操作条：全选 + 删除（N）。
- * 用 Box 覆盖层而不是导航条 —— 本页没有自己的 Scaffold，塞进 bottomBar
- * 会和 MainActivity 的那一条玻璃导航栏叠在一起。
- */
+@Composable
+private fun YearPicker(years: List<String>, year: String, onSelect: (String) -> Unit) {
+    val state = rememberLazyListState()
+    LaunchedEffect(years, year) {
+        val index = years.indexOf(year)
+        if (index >= 0) state.scrollToItem(index)
+    }
+    LazyRow(
+        state = state,
+        modifier = Modifier.fillMaxWidth().padding(bottom = Space.lg).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(Space.sm)
+    ) {
+        items(years, key = { it }) { option ->
+            JicunChip(text = option, selected = option == year, onClick = { onSelect(option) })
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SelectionBar(
     selectedCount: Int,
+    allChecked: Boolean,
     deleting: Boolean,
-    modifier: Modifier = Modifier,
-    onSelectAll: () -> Unit,
+    onCancel: () -> Unit,
+    onToggleAll: () -> Unit,
     onDelete: () -> Unit
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = MaterialTheme.shapes.large,
-        tonalElevation = 3.dp,
-        modifier = modifier
-            .padding(horizontal = Space.page)
-            .padding(bottom = Space.lg)
-            .fillMaxWidth()
+        modifier = Modifier.padding(horizontal = Space.page, vertical = Space.sm).fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.sm),
-            verticalAlignment = Alignment.CenterVertically
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(Space.sm),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(Space.xs)
         ) {
-            TextButton(onClick = onSelectAll, enabled = !deleting) { Text("全选") }
-            Spacer(Modifier.weight(1f))
-            Text(
-                if (selectedCount == 0) "未选择" else "已选 $selectedCount 条",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.width(Space.md))
-            Button(onClick = onDelete, enabled = selectedCount > 0 && !deleting) {
-                Text("删除${if (selectedCount > 0) "（$selectedCount）" else ""}")
+            TextButton(onClick = onCancel, enabled = !deleting) { Text("取消") }
+            TextButton(onClick = onToggleAll, enabled = !deleting) {
+                Text(if (allChecked) "取消全选" else "全选")
             }
+            Button(
+                onClick = onDelete,
+                enabled = selectedCount > 0 && !deleting,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+            ) { Text(if (selectedCount == 0) "删除" else "删除 $selectedCount 条") }
         }
     }
 }
 
-/**
- * 多选删除的确认弹窗。
- * 必须把「多少条记录 + 多少张照片」都说出来：删除不可逆，用户要在点下去之前
- * 就能算出自己将要失去什么。取消按钮在删除期间保持可点（用户仍可反悔），
- * 只有「删除」按钮转圈并禁用。
- */
 @Composable
 private fun DeleteConfirmDialog(
+    year: String,
     recordCount: Int,
     photoCount: Int,
     deleting: Boolean,
@@ -280,20 +275,15 @@ private fun DeleteConfirmDialog(
     AlertDialog(
         onDismissRequest = { if (!deleting) onDismiss() },
         title = { Text("删除这 $recordCount 条记录？") },
-        text = {
-            Text(
-                "已选 $recordCount 条记录和它们的 $photoCount 张照片会一起删除，无法恢复。",
-                style = MaterialTheme.typography.bodyMedium
-            )
-        },
+        text = { Text("$year 学年选中的记录和 $photoCount 张照片会一起删除，无法恢复") },
         confirmButton = {
-            Button(onClick = onConfirm, enabled = !deleting) {
+            Button(
+                onClick = onConfirm,
+                enabled = !deleting,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+            ) {
                 if (deleting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
+                    CircularProgressIndicator(modifier = Modifier.size(Space.xl), color = MaterialTheme.colorScheme.onError)
                 } else {
                     Text("删除")
                 }
@@ -305,84 +295,48 @@ private fun DeleteConfirmDialog(
     )
 }
 
-/** 该学年的两个数：攒了多少条、覆盖了几育。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun YearSummary(records: List<RecordWithPhotos>, year: String) {
-    val covered = records.map { it.record.wuyu }.distinct().size
-    Surface(
-        color = MaterialTheme.colorScheme.primaryContainer,
-        shape = MaterialTheme.shapes.large,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(vertical = Space.xl),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SummaryMetric(records.size.toString(), "条成果", Modifier.weight(1f))
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(36.dp)
-                    .background(MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.15f))
-            )
-            SummaryMetric("$covered 育", "覆盖五育", Modifier.weight(1f))
-        }
-    }
-}
-
-@Composable
-private fun SummaryMetric(value: String, label: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            value,
-            style = MaterialTheme.typography.displayLarge,
-            color = MaterialTheme.colorScheme.onPrimaryContainer
-        )
-        Spacer(Modifier.height(Space.xxs))
-        Text(
-            label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onPrimaryContainer
-        )
-    }
-}
-
-/** 一学年一张白卡，组内靠内缩分隔线切分 —— iOS 分组列表的标准做法，比逐条飘卡片安静得多。 */
-@Composable
-private fun RecordGroup(
-    records: List<RecordWithPhotos>,
-    selectionMode: Boolean,
-    selectedIds: Set<Long>,
-    onToggle: (Long) -> Unit,
-    onOpen: (Long) -> Unit
-) {
+private fun YearSummary(records: List<RecordWithPhotos>) {
+    val counts = remember(records) { records.groupingBy { it.record.wuyu }.eachCount() }
+    val categories = WUYU_LIST.filter { it in counts }
+    val unclassified = records.size - categories.sumOf { counts.getValue(it) }
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = MaterialTheme.shapes.large,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().padding(bottom = Space.lg)
     ) {
-        Column {
-            records.forEachIndexed { index, item ->
-                if (index > 0) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = Space.lg, end = Space.lg),
-                        thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant
-                    )
-                }
-                RecordRow(
-                    item = item,
-                    selectionMode = selectionMode,
-                    checked = item.record.id in selectedIds,
-                    onClick = {
-                        // 选择模式下点行是勾选，不是进详情 ——
-                        // 一边勾选一边跳页，用户会以为刚才那一下勾选没生效。
-                        if (selectionMode) onToggle(item.record.id) else onOpen(item.record.id)
+        Column(
+            modifier = Modifier.padding(Space.lg),
+            verticalArrangement = Arrangement.spacedBy(Space.md)
+        ) {
+            Text(
+                "${records.size} 条成果 · 覆盖 ${categories.size} 育",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Space.lg),
+                verticalArrangement = Arrangement.spacedBy(Space.sm)
+            ) {
+                categories.forEach { wuyu ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(Space.xs),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        WuyuDot(wuyu)
+                        Text("$wuyu ${counts.getValue(wuyu)} 条", style = MaterialTheme.typography.bodySmall)
                     }
-                )
+                }
+                if (unclassified > 0) Text("未分类 $unclassified 条", style = MaterialTheme.typography.bodySmall)
             }
         }
     }
+}
+
+@Composable
+private fun WuyuDot(wuyu: String) {
+    Box(Modifier.size(Space.sm).background(WuyuPalette.of(wuyu), CircleShape))
 }
 
 @Composable
@@ -395,56 +349,46 @@ private fun RecordRow(
     val record = item.record
     JicunRow(
         onClick = onClick,
-        modifier = Modifier
-            .heightIn(min = 64.dp)
-            .padding(horizontal = Space.lg, vertical = Space.md)
+        modifier = Modifier.semantics {
+            if (selectionMode) {
+                role = Role.Checkbox
+                toggleableState = ToggleableState(checked)
+            } else {
+                role = Role.Button
+            }
+        }
     ) {
         if (selectionMode) {
             Checkbox(checked = checked, onCheckedChange = null)
             Spacer(Modifier.width(Space.sm))
         }
-        // 圆点的颜色就是这条记录属于哪一育 —— 颜色在这里是信息，不是装饰。
-        Box(
-            modifier = Modifier
-                .size(10.dp)
-                .clip(CircleShape)
-                .background(WuyuPalette.of(record.wuyu))
-        )
+        WuyuDot(record.wuyu)
         Spacer(Modifier.width(Space.md))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                record.awardName.ifBlank { "未填写获奖名称" },
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Text(record.awardName.ifBlank { "未填写获奖名称" }, style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(Space.xxs))
             Text(
                 listOfNotNull(
-                    record.wuyu.ifBlank { null },
+                    record.wuyu.ifBlank { "未分类" },
                     record.awardDate.ifBlank { "未填写时间" },
                     record.grade.takeIf { it.isNotBlank() }
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        // 选择模式下收起箭头：它意味着"点进去看详情"，而此刻点行是勾选。
         if (!selectionMode) {
             Spacer(Modifier.width(Space.sm))
             Icon(
                 Icons.Default.ChevronRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.outline,
-                modifier = Modifier.size(18.dp)
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(Space.xl)
             )
         }
     }
 }
 
-/** 空状态要给出下一步，而不是只说"没有"。 */
 @Composable
 private fun EmptyYear(year: String, onAddRecord: () -> Unit) {
     Surface(
@@ -453,26 +397,23 @@ private fun EmptyYear(year: String, onAddRecord: () -> Unit) {
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Space.lg, vertical = Space.xxxl),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier.padding(Space.xl),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(Space.sm)
         ) {
             Icon(
                 Icons.Default.EmojiEvents,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.outline,
-                modifier = Modifier.size(32.dp)
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(Space.xxxl)
             )
-            Spacer(Modifier.height(Space.md))
-            Text("$year 学年还没有记录", style = MaterialTheme.typography.titleSmall)
-            Spacer(Modifier.height(Space.xs))
+            Text("$year 学年还没有记录", style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
             Text(
-                "拍下证书，它就会出现在这里",
+                "记录会按证书上的获奖时间归入相应学年",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(Space.xs))
             TextButton(onClick = onAddRecord) { Text("新增记录") }
         }
     }

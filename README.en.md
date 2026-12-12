@@ -1,3 +1,4 @@
+<!-- 本节的自动识别和备份说明适用于 Android 开发版。 -->
 # Jicun · 暨存
 
 > Keep a record of every effort.
@@ -31,20 +32,20 @@ Requires **Android 8.0 or later**. The app interface is currently in Simplified 
 
 ### 1. Add a certificate
 
-On **拍摄** (Capture), tap **拍照** (Take a photo) or **从相册选择照片** (Choose photos from gallery).
+On **拍摄** (Capture), take a photo or tap **从相册选择** (Choose from gallery). The Android development build reads the first photo on your device. The bundled Chinese text recognition model works offline from first use.
 
-Choose a category, enter the award name and date, then tap **保存** (Save). For a multi-page certificate, use **添加照片** (Add photos) to keep its pages in one record.
+Review the suggested category, award name, date and optional details, then tap **保存** (Save). For a multi-page certificate, use **添加照片** (Add photos) to keep its pages together. Tap a thumbnail to switch the recognition source. **撤销** (Undo) removes suggestions. Saved values, manual edits and fields you cleared are protected. You can type while recognition runs. Jicun discards the raw transcript.
 
 You can also enter the award level, grade or placement, your role, the issuer, and notes. Missing level, grade, or role details are marked **待补充** (Needs details), with a reminder before export.
 
-> New records default to today's date. Change it to the actual award date on the certificate or official document. The photo date is not necessarily the award date.
+> When the award date is unclear, a new record defaults to today. Check the actual award date before saving.
 
 ### 2. Find, edit, and review records
 
 - **记录** (Records): filter by category or missing details. Tap a record to edit its information or add and remove photos.
 - **成果** (Achievements): choose an academic year to review its records. Tap **选择** (Select) to select several records, or select all records in the displayed year for deletion.
 
-Deleting records and their associated photos requires confirmation and **cannot be undone**. Save any materials you need to keep first.
+Deleting records and their associated photos requires confirmation. There is no recycle bin. Back up your materials first.
 
 ### 3. Export and submit
 
@@ -55,6 +56,14 @@ Deleting records and their associated photos requires confirmation and **cannot 
 5. Extract the ZIP, open `填报核对.txt` (filing checklist), and use the photos and checklist to submit each item to your school's system. Tick off items as you finish.
 
 Jicun organises your materials; you still need to enter information and upload images to the school system yourself. Your school's current notices determine eligibility, categories, and file format and size requirements.
+
+### 4. Back up and restore (Android development build)
+
+1. Under **导出** (Export), open **备份与恢复** (Backup and restore) and choose **创建备份** (Create backup). Save the `.jicun` file outside the app. It includes records from all years, notes, text-only entries and one copy of each shared original photo.
+2. On the receiving device, choose **从备份恢复** (Restore from backup). Review the counts before tapping **确认合并** (Confirm merge). Existing entries stay intact. Matching fields, photo contents, photo order and capture dates count as a match. Repeated copies are matched one for one. Changed versions become separate entries.
+3. Verify the restored records before retiring your old phone. SHA-256 detects corruption. **Backups are unencrypted.** Restore only files you trust. App and widget settings are excluded.
+
+Leave free space for temporary copies. A backup can contain up to 10,000 records, 30,000 photo references, 16 MiB of text and 8 GiB of originals, with a limit of 256 MiB per photo. Missing originals cause backup to fail.
 
 ## How academic years work
 
@@ -97,10 +106,10 @@ Multiple My Achievements widgets can display different years. Scroll longer list
 ## Data and privacy
 
 - **Local storage**: records and imported photo copies are stored in the app's private space. No account is required, and the app has no feature that uploads certificates to a server.
-- **Network use**: checking for updates and downloading installers. The system camera handles capture and the system image selection interface handles imports; the app does not request camera or storage permissions.
-- **Keep your own copies**: there is currently no cloud sync, and Android automatic backup is disabled. Keep original certificates and source photos, and regularly save exported packages somewhere reliable outside the app.
+- Android handles capture and file selection without granting the app camera or storage permissions. The app checks for updates and downloads installers. Under [ML Kit's privacy terms](https://developers.google.com/ml-kit/terms), images and recognition results stay on the device. The SDK sends performance and usage metrics to Google.
+- Cloud sync and Android automatic backup are disabled. Keep your originals and save backups outside the app. Choosing a cloud document provider gives that service the saved file.
 - **Uninstalling and deleting**: uninstalling, clearing app data, deleting records, or removing photos affects local materials. Confirm that you have saved anything you need before proceeding.
-- **Export scope**: the ZIP contains submission photos and a checklist. **It is not a complete, restorable app backup.** Importing a ZIP back into the original records is currently unsupported; save the materials you need before changing phones.
+- The submission ZIP contains photos and a checklist. Restoring original records requires a `.jicun` backup.
 
 Before sharing materials or reporting a problem, check certificates, screenshots, and ZIP files for names, student IDs, and other personal information.
 

@@ -1,12 +1,6 @@
-// 记录页：全部记录的检索与编辑入口。
-// 顶部只留两件事——五育筛选、哪些记录还缺字段。其余信息一律压进副标题，
-// 因为这一页的任务是"找到那条要改的记录"，不是给用户看统计报表。
+// 按关键词、五育与待补充状态组合检索，返回列表时保留搜索和滚动位置。
 package com.zongce.app.ui
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,156 +8,184 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import com.zongce.app.data.RecordSearch
 import com.zongce.app.data.RecordWithPhotos
-import com.zongce.app.data.WUYU_LIST
 import java.io.File
 
 @Composable
 fun ListScreen(
     items: List<RecordWithPhotos>,
     vm: RecordViewModel,
+    onGoCapture: () -> Unit,
     onEdit: (Long) -> Unit
 ) {
-    var filter by remember { mutableStateOf("全部") }
-    var onlyIncomplete by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var category by rememberSaveable { mutableStateOf<String?>(null) }
+    var onlyIncomplete by rememberSaveable { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<RecordWithPhotos?>(null) }
+    val search = remember(items) { RecordSearch(items) }
+    val shown = remember(search, query, category, onlyIncomplete) {
+        search.find(query, category, onlyIncomplete)
+    }
+    val listState = rememberLazyListState()
+    val focus = LocalFocusManager.current
+    val filtering = query.isNotBlank() || category != null || onlyIncomplete
+    LaunchedEffect(items) {
+        if (items.isNotEmpty() && search.incompleteCount == 0) onlyIncomplete = false
+    }
 
-    val incompleteCount = items.count { it.record.missingFields().isNotEmpty() }
-    val photoCount = items.sumOf { it.photos.size }
-    val shown = items
-        .filter { filter == "全部" || it.record.wuyu == filter }
-        .filter { !onlyIncomplete || it.record.missingFields().isNotEmpty() }
+    fun reset() {
+        query = ""
+        category = null
+        onlyIncomplete = false
+        focus.clearFocus()
+        listState.requestScrollToItem(0)
+    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = Space.page, vertical = Space.lg)
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = Space.page, vertical = Space.lg)
     ) {
-        Text("记录", style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(Space.xs))
-        Text(
-            if (items.isEmpty()) "存下的证明材料会列在这里"
-            else "共 ${items.size} 条 · $photoCount 张证明材料",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        Spacer(Modifier.height(Space.lg))
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(Space.sm)
-        ) {
-            listOf("全部").plus(WUYU_LIST).forEach { wuyu ->
-                JicunChip(
-                    text = wuyu,
-                    selected = filter == wuyu,
-                    onClick = { filter = wuyu }
+        item {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(bottom = Space.md).heightIn(min = Space.touch)
+            ) {
+                Text(
+                    "记录",
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.weight(1f).semantics { heading() }
                 )
+                if (filtering) {
+                    TextButton(onClick = ::reset) { Text("清空筛选") }
+                }
             }
         }
-
-        // 缺字段提示做成一行轻文字，不再占一条色块 —— 它是个次要入口，不该和主筛选抢注意力。
-        if (incompleteCount > 0) {
-            Spacer(Modifier.height(Space.sm))
-            Row(
-                modifier = Modifier
-                    .clip(MaterialTheme.shapes.small)
-                    .clickable { onlyIncomplete = !onlyIncomplete }
-                    .padding(vertical = Space.sm, horizontal = Space.xs),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Default.WarningAmber,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.size(16.dp)
+        if (items.isNotEmpty()) {
+            item {
+                RecordSearchField(query) {
+                    query = it
+                    listState.requestScrollToItem(0)
+                }
+                Spacer(Modifier.height(Space.md))
+                CategoryPicker(
+                    selected = category ?: "全部",
+                    onSelect = { category = it.takeUnless { label -> label == "全部" } },
+                    includeAll = true
                 )
-                Spacer(Modifier.width(Space.sm))
-                Text(
-                    "$incompleteCount 条记录还缺字段",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(Modifier.width(Space.sm))
-                Text(
-                    if (onlyIncomplete) "显示全部" else "只看它们",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = Space.touch),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (filtering) "找到 ${shown.size} 条" else "共 ${items.size} 条",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (search.incompleteCount > 0) {
+                        Row(
+                            modifier = Modifier.toggleable(
+                                value = onlyIncomplete,
+                                role = Role.Checkbox,
+                                onValueChange = { onlyIncomplete = it }
+                            ).heightIn(min = Space.touch),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(checked = onlyIncomplete, onCheckedChange = null)
+                            Spacer(Modifier.width(Space.xs))
+                            Text("只看待补充", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
             }
         }
 
         if (shown.isEmpty()) {
-            EmptyState(hasAnyRecord = items.isNotEmpty())
-        } else {
-            Spacer(Modifier.height(Space.md))
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentPadding = PaddingValues(bottom = Space.xxl)
-            ) {
-                itemsIndexed(shown, key = { _, it -> it.record.id }) { index, item ->
-                    // 首尾行各自带一侧圆角，中间行直角 —— 视觉上连成一整张卡，
-                    // 但每行仍是独立的 Lazy 项，记录再多也不会一次性渲染。
-                    val shape = RoundedCornerShape(
-                        topStart = if (index == 0) 20.dp else 0.dp,
-                        topEnd = if (index == 0) 20.dp else 0.dp,
-                        bottomStart = if (index == shown.lastIndex) 20.dp else 0.dp,
-                        bottomEnd = if (index == shown.lastIndex) 20.dp else 0.dp
+            item {
+                val firstUse = items.isEmpty()
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = Space.xxxl),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        if (firstUse) Icons.Default.PhotoLibrary else Icons.Default.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(Space.shutterIcon)
                     )
-                    Surface(color = MaterialTheme.colorScheme.surface, shape = shape) {
-                        Column {
-                            RecordRow(
-                                item = item,
-                                photoFile = vm::photoFile,
-                                onEdit = { onEdit(item.record.id) },
-                                onDelete = { pendingDelete = item }
-                            )
-                            if (index != shown.lastIndex) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(
-                                        start = Space.lg,
-                                        end = Space.lg
-                                    ),
-                                    thickness = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant
-                                )
-                            }
-                        }
+                    Spacer(Modifier.height(Space.lg))
+                    Text(
+                        if (firstUse) "还没有记录" else "没有符合条件的记录",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Spacer(Modifier.height(Space.sm))
+                    Text(
+                        if (firstUse) "拍照或从相册选图，保存后就能在这里查找"
+                        else "试试更短的关键词，或清空筛选条件",
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(Space.xl))
+                    Button(onClick = { if (firstUse) onGoCapture() else reset() }) {
+                        Text(if (firstUse) "去拍照或选图" else "查看全部记录")
                     }
+                }
+            }
+        } else {
+            itemsIndexed(shown, key = { _, item -> item.record.id }) { index, item ->
+                GroupedRow(index, shown.lastIndex) {
+                    RecordRow(
+                        item,
+                        photoFile = vm::photoFile,
+                        onEdit = { onEdit(item.record.id) },
+                        onDelete = { pendingDelete = item }
+                    )
                 }
             }
         }
@@ -196,6 +218,32 @@ fun ListScreen(
 }
 
 @Composable
+private fun RecordSearchField(query: String, onChange: (String) -> Unit) {
+    val focus = LocalFocusManager.current
+    val colors = MaterialTheme.colorScheme
+    TextField(
+        value = query,
+        onValueChange = onChange,
+        singleLine = true,
+        placeholder = { Text("搜名称、单位、备注", style = MaterialTheme.typography.bodyMedium) },
+        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+        trailingIcon = if (query.isEmpty()) null else {
+            { IconButton(onClick = { onChange("") }) { Icon(Icons.Default.Clear, "清空关键词") } }
+        },
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "搜索记录" },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+        shape = MaterialTheme.shapes.medium,
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = colors.surface,
+            unfocusedContainerColor = colors.surface,
+            focusedIndicatorColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent
+        )
+    )
+}
+
+@Composable
 private fun RecordRow(
     item: RecordWithPhotos,
     photoFile: (String) -> File,
@@ -206,37 +254,13 @@ private fun RecordRow(
     val missing = record.missingFields()
 
     JicunRow(onClick = onEdit) {
-        if (item.photos.isNotEmpty()) {
-            PhotoThumb(
-                file = photoFile(item.photos.first().fileName),
-                size = 56
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(MaterialTheme.shapes.small),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxSize()
-                ) {}
-                Icon(
-                    Icons.Default.PhotoLibrary,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
+        PhotoThumb(item.photos.firstOrNull()?.let { photoFile(it.fileName) })
         Spacer(Modifier.width(Space.md))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 record.awardName.ifBlank { "未填写获奖名称" },
                 style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(Space.xxs))
@@ -249,7 +273,7 @@ private fun RecordRow(
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             if (missing.isNotEmpty() || item.photos.size > 1) {
@@ -263,48 +287,18 @@ private fun RecordRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = if (missing.isNotEmpty()) MaterialTheme.colorScheme.tertiary
                     else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
-        // 去掉原来的 chevron：整行已经可点，再放一个箭头是重复表达。
-        IconButton(onClick = onDelete, modifier = Modifier.size(40.dp)) {
+        IconButton(onClick = onDelete, modifier = Modifier.size(Space.touch)) {
             Icon(
                 Icons.Default.Delete,
-                contentDescription = "删除",
+                contentDescription = "删除记录，${record.awardName}",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(Space.xl)
             )
         }
-    }
-}
-
-@Composable
-private fun EmptyState(hasAnyRecord: Boolean) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(bottom = Space.xxl),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            Icons.Default.PhotoLibrary,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.outline,
-            modifier = Modifier.size(32.dp)
-        )
-        Spacer(Modifier.height(Space.md))
-        Text(
-            if (hasAnyRecord) "这个筛选下没有记录" else "还没有记录",
-            style = MaterialTheme.typography.titleSmall
-        )
-        Spacer(Modifier.height(Space.xs))
-        Text(
-            if (hasAnyRecord) "换个五育筛选试试" else "去拍一张证书，把努力存下来",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }

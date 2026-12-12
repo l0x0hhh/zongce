@@ -1,3 +1,4 @@
+// 录入与列表共用字段定义，等级保留证书原文，角色选项按场景分组。
 package com.zongce.app.data
 
 import androidx.room.Embedded
@@ -77,9 +78,9 @@ val WUYU_LIST = Wuyu.ALL
 
 /** 下拉选项（后期可换成学院规则库；当前为通用档位） */
 val LEVEL_OPTIONS = listOf("国际级", "国家级", "省级", "市级", "校级", "院（系）级")
-val GRADE_OPTIONS = listOf("第1等级", "第2等级", "第3等级", "优胜奖", "第1名", "第2名", "第3名")
-// 角色值与 v1.5 官方综测口径保持一致，录入时直接复用证书/项目表述。
-val ROLE_OPTIONS = listOf(
-    "负责人（排名第一）", "主要成员（第二、三）", "一般成员",
-    "主力队员", "一般队员", "第一作者", "第二作者", "其他作者", "个人项目"
+val ROLE_GROUPS = listOf(
+    "项目 / 竞赛" to listOf("负责人（排名第一）", "主要成员（第二、三）", "一般成员"),
+    "队伍" to listOf("主力队员", "一般队员"),
+    "论文 / 作品" to listOf("第一作者", "第二作者", "其他作者"),
+    "个人" to listOf("个人项目")
 )

@@ -1,3 +1,4 @@
+// 串起拍摄、检索和导出纠错，统一限制大屏内容宽度和键盘避让。
 // 应用导航与组件入口：组件传来的学年作为一次性请求交给成果页，兼容冷启动和已打开页面。
 // 三个 ViewModel（Record / Export / Update）在这里作为组合根接线，
 // 跨域的协作（如导出分享 → 删除询问闸门）只发生在这一层。
@@ -5,7 +6,6 @@ package com.zongce.app
 
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
@@ -15,7 +15,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -25,11 +30,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -49,6 +55,7 @@ import com.zongce.app.ui.JicunGlassNavigationBar
 import com.zongce.app.ui.JicunTheme
 import com.zongce.app.ui.ListScreen
 import com.zongce.app.ui.RecordViewModel
+import com.zongce.app.ui.Space
 import com.zongce.app.ui.UpdateDialog
 import com.zongce.app.ui.UpdateViewModel
 import com.zongce.app.ui.YearDeleteDialog
@@ -123,7 +130,7 @@ private fun App(
     val context = LocalContext.current
     var requestedAchievementYear by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val tabs = defaultAppTabs()
+    val tabs = remember { defaultAppTabs() }
 
     // 底部 tab 之间切换：保持各自的滚动位置，不堆栈。
     val selectTab: (String) -> Unit = { route ->
@@ -136,7 +143,7 @@ private fun App(
 
     // 小组件来的 action 分两路：录入类先切到拍摄页（实际动作由 CaptureScreen 触发），
     // 浏览类直接落到成果页。
-    androidx.compose.runtime.LaunchedEffect(widgetAction, widgetRecordId, widgetYear) {
+    LaunchedEffect(widgetAction, widgetRecordId, widgetYear) {
         when (widgetAction) {
             WidgetActions.CAPTURE, WidgetActions.PICK_PHOTOS ->
                 if (currentRoute != ROUTE_CAPTURE) selectTab(ROUTE_CAPTURE)
@@ -155,7 +162,7 @@ private fun App(
 
     // 启动即静默检查一次更新（每天最多一次；无新版或失败都不打扰用户）。
     // 用 Unit 作 key，保证整个 App 组合期间只触发一次，不会随重组反复发请求。
-    androidx.compose.runtime.LaunchedEffect(Unit) { updateVm.autoCheckForUpdate() }
+    LaunchedEffect(Unit) { updateVm.autoCheckForUpdate() }
 
     // 删除结果的 Toast。用 Toast 而不是 SnackBar：本页的 Scaffold 没有 snackbarHost，
     // 为一条提示去加一个要和 NavHost padding、玻璃导航栏叠放的 host 不划算，
@@ -183,7 +190,7 @@ private fun App(
 
     Scaffold(
         bottomBar = {
-            if (currentRoute in tabs.map { it.route }) {
+            if (tabs.any { it.route == currentRoute }) {
                 JicunGlassNavigationBar(
                     tabs = tabs,
                     selectedRoute = currentRoute,
@@ -195,7 +202,13 @@ private fun App(
         NavHost(
             navController = nav,
             startDestination = ROUTE_CAPTURE,
-            modifier = Modifier.padding(padding)
+            modifier = Modifier
+                .padding(padding)
+                .consumeWindowInsets(padding)
+                .imePadding()
+                .fillMaxWidth()
+                .wrapContentWidth()
+                .widthIn(max = Space.contentMax)
         ) {
             composable(
                 route = ROUTE_CAPTURE,
@@ -245,7 +258,12 @@ private fun App(
                 enterTransition = { fadeIn(tween(180)) },
                 exitTransition = { fadeOut(tween(120)) }
             ) {
-                ListScreen(items = items, vm = recordVm) { id -> nav.navigate("entry/$id") }
+                ListScreen(
+                    items = items,
+                    vm = recordVm,
+                    onGoCapture = { selectTab(ROUTE_CAPTURE) },
+                    onEdit = { id -> nav.navigate("entry/$id") }
+                )
             }
             composable(
                 route = ROUTE_EXPORT,
@@ -255,6 +273,8 @@ private fun App(
                 ExportScreen(
                     vm = exportVm,
                     items = items,
+                    onGoRecords = { selectTab(ROUTE_LIST) },
+                    onEditRecord = { id -> nav.navigate("entry/$id") },
                     onShareYear = recordVm::markShared,
                     onShareReturned = recordVm::onReturnedFromShare,
                     onResetExport = {
@@ -270,9 +290,7 @@ private fun App(
         state = updateState,
         onDownload = updateVm::downloadUpdate,
         onInstall = { file ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                !context.packageManager.canRequestPackageInstalls()
-            ) {
+            if (!context.packageManager.canRequestPackageInstalls()) {
                 context.startActivity(
                     Intent(
                         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,

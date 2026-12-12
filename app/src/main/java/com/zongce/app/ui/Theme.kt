@@ -1,3 +1,4 @@
+// 跟随系统明暗模式，统一大字布局、触控区域和照片预览尺寸。
 // 暨存设计系统：品牌深蓝 + 苹果 HIG 语义色阶、Dynamic Type 字阶、4pt 间距与功能层材质。
 //
 // 设计意图：让"填综测时找材料"这件事安静、可信、不打扰。
@@ -15,6 +16,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -40,7 +42,7 @@ private val LightColors = lightColorScheme(
     onSecondaryContainer = Color(0xFF1D2A38),
 
     // 暖琥珀：承载"待补充""边界日"这类提醒语义，白底上 4.6:1 可达标。
-    tertiary = Color(0xFFA9601A),
+    tertiary = Color(0xFF925014),
     onTertiary = Color(0xFFFFFFFF),
     tertiaryContainer = Color(0xFFFCEDD8),
     onTertiaryContainer = Color(0xFF4A2A05),
@@ -56,8 +58,8 @@ private val LightColors = lightColorScheme(
     onBackground = Color(0xFF18202B),
     surface = Color(0xFFFFFFFF),
     onSurface = Color(0xFF18202B),
-    surfaceVariant = Color(0xFFEEF1F6),
-    onSurfaceVariant = Color(0xFF5D6875),
+    surfaceVariant = Color(0xFFE9EEF5),
+    onSurfaceVariant = Color(0xFF526071),
     outline = Color(0xFFC7D0DA),
     outlineVariant = Color(0xFFE3E8EE),
 
@@ -130,9 +132,9 @@ object WuyuPalette {
     private val light = mapOf(
         "德育" to Color(0xFF3B7DD8),
         "智育" to Color(0xFF7A5AF8),
-        "体育" to Color(0xFF2FA36B),
+        "体育" to Color(0xFF288458),
         "美育" to Color(0xFFE0603C),
-        "劳育" to Color(0xFFC9912A)
+        "劳育" to Color(0xFFAE781B)
     )
     private val dark = mapOf(
         "德育" to Color(0xFF6FA8F0),
@@ -145,9 +147,10 @@ object WuyuPalette {
     private val fallbackDark = Color(0xFF9AA0A8)
 
     @Composable
-    fun of(wuyu: String): Color =
-        (if (isSystemInDarkTheme()) dark else light)[wuyu]
-            ?: if (isSystemInDarkTheme()) fallbackDark else fallbackLight
+    fun of(wuyu: String): Color {
+        val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+        return if (isDark) dark[wuyu] ?: fallbackDark else light[wuyu] ?: fallbackLight
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -207,8 +210,18 @@ object Space {
     val xxl = 24.dp
     val xxxl = 32.dp
 
-    /** 最小点击目标 44dp（HIG 下限） */
-    val touch = 44.dp
+    val touch = 48.dp
+    val field = 52.dp
+    val thumbnail = 56.dp
+    val preview = 96.dp
+    val navMin = 72.dp
+    val shutter = 124.dp
+    val shutterIcon = 40.dp
+    val contentMax = 600.dp
+    val compactShutter = 84.dp
+    val compactHeight = 560.dp
+    val groupedCorner = 20.dp
+    val photoBadge = 28.dp
 }
 
 private val JicunShapes = Shapes(
@@ -224,9 +237,7 @@ private val JicunShapes = Shapes(
  * 满屏投影是让界面显得廉价的最快方式。
  */
 object Elevation {
-    val card = 0.dp
     val floating = 10.dp
-    val sheet = 16.dp
 }
 
 /**
@@ -238,25 +249,15 @@ object Motion {
     /** 默认 UI 弹簧：damping 1.0，≈ response 0.35s */
     const val STIFFNESS = 400f
     const val DAMPING = 1f
-
-    /** 底部面板：略快，≈ response 0.30s */
-    const val STIFFNESS_SHEET = 500f
-
-    /** 带动量的手势才允许的轻微回弹 */
-    const val DAMPING_MOMENTUM = 0.8f
 }
 
 // ---------------------------------------------------------------------------
 // 主题入口
 // ---------------------------------------------------------------------------
 
-/**
- * @param darkTheme 深色色板已就绪但默认不启用：页面上还有少量照片遮罩类硬编码色，
- *                  等这些清理干净再打开，避免出现半深半浅的中间态。
- */
 @Composable
 fun JicunTheme(
-    darkTheme: Boolean = false,
+    darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
     MaterialTheme(

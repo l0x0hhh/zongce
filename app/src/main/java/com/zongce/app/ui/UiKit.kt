@@ -1,14 +1,9 @@
-// 暨存的表单与选择组件：iOS 填充式字段、分组选择面板、照片缩略图。
-//
-// 上一版的问题：选择面板是「纯白底 + 白色选项行」，选项之间零分隔、分组标题只有一行小字，
-// 于是「负责人（排名第一）/ 主要成员（第二、三）/ 一般成员」糊成一块，
-// 用户根本看不出这是三个可点的选项。
-// 这一版用灰底浮白卡 + 组内分隔线 + 独立分组标题把层级拆开，
-// 并把所有可点行拉到 44dp 以上（HIG 下限）。
+// 共享表单和列表组件，按显示尺寸加载缩略图并限制解码并发及缓存占用。
 package com.zongce.app.ui
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,7 +11,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -30,6 +27,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -45,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -57,21 +58,27 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.zongce.app.core.ImageTools
+import com.zongce.app.data.WUYU_LIST
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 
 /** 字段标签：独立成行，不用浮动标签。中文浮动标签会和输入内容抢同一条基线。 */
 @Composable
-fun FieldLabel(text: String, required: Boolean = false, modifier: Modifier = Modifier) {
+fun FieldLabel(text: String, required: Boolean = false) {
     Text(
         if (required) "$text *" else text,
         style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier
+        color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 }
 
@@ -83,13 +90,12 @@ fun FieldLabel(text: String, required: Boolean = false, modifier: Modifier = Mod
 fun JicunTextField(
     value: String,
     onValueChange: (String) -> Unit,
-    label: String? = null,
+    label: String,
+    modifier: Modifier = Modifier,
     required: Boolean = false,
     placeholder: String = "",
     supporting: String? = null,
-    singleLine: Boolean = true,
-    minHeight: Dp = 52.dp,
-    modifier: Modifier = Modifier
+    singleLine: Boolean = true
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -97,10 +103,8 @@ fun JicunTextField(
     val stroke = if (focused) MaterialTheme.colorScheme.primary else Color.Transparent
 
     Column(modifier = modifier.fillMaxWidth()) {
-        if (label != null) {
-            FieldLabel(label, required)
-            Spacer(Modifier.height(Space.sm))
-        }
+        FieldLabel(label, required)
+        Spacer(Modifier.height(Space.sm))
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
@@ -112,7 +116,8 @@ fun JicunTextField(
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = minHeight)
+                .semantics { contentDescription = if (required) "$label，必填" else label }
+                .defaultMinSize(minHeight = Space.field)
                 .clip(shape)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .border(1.5.dp, stroke, shape)
@@ -150,9 +155,9 @@ fun JicunTextField(
 fun DropdownField(
     label: String,
     value: String,
-    options: List<String>,
     onChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    options: List<String> = emptyList(),
     groups: List<Pair<String, List<String>>> = emptyList(),
     placeholder: String = "请选择"
 ) {
@@ -165,10 +170,11 @@ fun DropdownField(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 52.dp)
+                .defaultMinSize(minHeight = Space.field)
                 .clip(MaterialTheme.shapes.small)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                .clickable { expanded = true }
+                .clickable(role = Role.Button, onClickLabel = "选择$label") { expanded = true }
+                .semantics { contentDescription = "$label，${value.ifBlank { placeholder }}" }
                 .padding(horizontal = Space.lg, vertical = Space.md),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -287,6 +293,32 @@ private fun OptionRow(text: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+/** 五育选项尽量排成一行，窄屏或大字时改成等宽的两行。 */
+@Composable
+fun CategoryPicker(selected: String, onSelect: (String) -> Unit, includeAll: Boolean = false) {
+    val labels = remember(includeAll) { if (includeAll) listOf("全部") + WUYU_LIST else WUYU_LIST }
+    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+        val fontSize = MaterialTheme.typography.labelLarge.fontSize
+        val minWidth = with(LocalDensity.current) { fontSize.toDp() * 2 } + Space.lg + Space.xxs
+        val capacity = ((maxWidth + Space.sm) / (minWidth + Space.sm)).toInt()
+        val columns = when {
+            capacity >= labels.size -> labels.size
+            capacity >= 3 -> 3
+            else -> capacity.coerceAtLeast(1)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+            labels.chunked(columns).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    row.forEach { label ->
+                        JicunChip(label, label == selected, { onSelect(label) }, Modifier.weight(1f))
+                    }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
 /**
  * 胶囊选择器：学年切换、五育筛选共用同一颗组件。
  * 选中是品牌实心、未选中是浅灰 —— 不用描边，描边在浅底上会显得毛糙。
@@ -315,8 +347,14 @@ fun JicunChip(
             .heightIn(min = 36.dp)
             .clip(MaterialTheme.shapes.extraLarge)
             .background(background)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = Space.lg, vertical = Space.sm),
+            .selectable(
+                selected = selected,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.RadioButton,
+                onClick = onClick
+            )
+            .padding(horizontal = Space.sm, vertical = Space.sm),
         contentAlignment = Alignment.Center
     ) {
         Text(text, style = MaterialTheme.typography.labelLarge, color = foreground)
@@ -353,64 +391,81 @@ fun JicunRow(
     )
 }
 
-/** 将角色按使用场景分组，减少长列表的阅读负担。 */
-fun roleOptionGroups(options: List<String>): List<Pair<String, List<String>>> = listOf(
-    "项目 / 竞赛" to listOf("负责人（排名第一）", "主要成员（第二、三）", "一般成员"),
-    "队伍" to listOf("主力队员", "一般队员"),
-    "论文 / 作品" to listOf("第一作者", "第二作者", "其他作者"),
-    "个人" to listOf("个人项目")
-).mapNotNull { (title, values) ->
-    title to values.filter { it in options }
-}.filter { it.second.isNotEmpty() }
-
-/** 列表和录入页的本地照片缩略图。 */
+/** 一条记录就是一个惰性列表项，首尾才圆角，分隔线内缩。 */
 @Composable
-fun PhotoThumb(file: File, size: Int = 56, modifier: Modifier = Modifier) {
-    val bmp: Bitmap? by produceState<Bitmap?>(null, file.path) {
-        value = withContext(Dispatchers.IO) {
-            runCatching { ImageTools.thumbnail(file, 400) }.getOrNull()
+fun GroupedRow(index: Int, lastIndex: Int, content: @Composable () -> Unit) {
+    val top = if (index == 0) Space.groupedCorner else 0.dp
+    val bottom = if (index == lastIndex) Space.groupedCorner else 0.dp
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(top, top, bottom, bottom)
+    ) {
+        Column {
+            content()
+            if (index < lastIndex) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = Space.lg),
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+            }
         }
     }
-    BitmapThumb(bitmap = bmp, size = size, modifier = modifier)
 }
 
-/** 录入页新选照片的缩略图，直接从 Uri 异步解码。 */
+// 缓存只持有私有目录的小图，不保留相册 URI 或原图，淘汰时交给仍在绘制的页面释放。
+private val thumbnails = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+}
+private val decodeSlots = Semaphore(2)
+
 @Composable
-fun UriPhotoThumb(uri: Uri, size: Int = 72, modifier: Modifier = Modifier) {
+fun PhotoThumb(file: File?, size: Dp = Space.thumbnail) {
+    PreviewImage(file, size) { edge ->
+        if (file == null || !file.isFile) return@PreviewImage null
+        val key = "${file.path}:${file.lastModified()}:${file.length()}:$edge"
+        thumbnails.get(key) ?: ImageTools.thumbnail(file, edge)?.also { thumbnails.put(key, it) }
+    }
+}
+
+@Composable
+fun UriPhotoThumb(uri: Uri) {
     val context = LocalContext.current
-    val bmp: Bitmap? by produceState<Bitmap?>(null, uri) {
-        value = withContext(Dispatchers.IO) {
-            runCatching { ImageTools.thumbnail(context, uri, 400) }.getOrNull()
-        }
-    }
-    BitmapThumb(bitmap = bmp, size = size, modifier = modifier)
+    PreviewImage(uri, Space.preview) { edge -> ImageTools.thumbnail(context, uri, edge) }
 }
 
 @Composable
-private fun BitmapThumb(bitmap: Bitmap?, size: Int, modifier: Modifier) {
-    if (bitmap == null) {
-        Box(
-            modifier = modifier
-                .size(size.dp)
-                .clip(MaterialTheme.shapes.small)
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                Icons.Default.PhotoLibrary,
+private fun PreviewImage(source: Any?, size: Dp, load: (Int) -> Bitmap?) {
+    val edge = with(LocalDensity.current) { (size.toPx() * 1.5f).toInt().coerceIn(96, 400) }
+    // 换图时一起丢弃上一张的展示状态，避免慢磁盘下短暂显示其他记录的照片。
+    key(source, edge) {
+        val bitmap by produceState<Bitmap?>(null) {
+            if (source != null) {
+                value = decodeSlots.withPermit {
+                    withContext(Dispatchers.IO) { runCatching { load(edge) }.getOrNull() }
+                }
+            }
+        }
+        val image = bitmap
+        val modifier = Modifier.size(size).clip(MaterialTheme.shapes.small)
+        if (image == null) {
+            Box(
+                modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.PhotoLibrary,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(Space.xxl)
+                )
+            }
+        } else {
+            Image(
+                bitmap = image.asImageBitmap(),
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size((size / 2.6).dp)
+                contentScale = ContentScale.Crop,
+                modifier = modifier
             )
         }
-    } else {
-        Image(
-            bitmap = bitmap.asImageBitmap(),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = modifier
-                .size(size.dp)
-                .clip(MaterialTheme.shapes.small)
-        )
     }
 }

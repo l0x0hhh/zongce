@@ -1,4 +1,4 @@
-// 桌面小组件本体：一张白色卡片，内含「拍照」「相册」两个入口。
+// 快速录入组件使用共用桌面色板，提供拍照和相册两个入口。
 // 只负责发 Intent 给主 Activity，不碰数据库、不保存照片（见 docs/adr/0001）。
 package com.zongce.app.widget
 
@@ -38,13 +38,6 @@ import com.zongce.app.MainActivity
 import com.zongce.app.R
 import com.zongce.app.WidgetActions
 
-// 与 Theme.kt 的轻档案配色保持一致，但小组件不依赖 Compose Material 主题，
-// 所以这里显式写死色值（RemoteViews 由桌面渲染，拿不到 App 的 CompositionLocal）。
-private val CardColor = Color(0xFFFFFFFF)
-private val InkColor = Color(0xFF1B2430)
-private val PrimaryColor = Color(0xFF2D5F9A)
-private val PrimaryContainerColor = Color(0xFFDDEAFF)
-
 class JicunWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         provideContent { JicunWidgetContent() }
@@ -58,7 +51,7 @@ private fun JicunWidgetContent() {
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
-            .background(ColorProvider(CardColor))
+            .background(ColorProvider(WidgetPalette.Card))
             .cornerRadius(22.dp)
             .padding(14.dp)
     ) {
@@ -67,7 +60,7 @@ private fun JicunWidgetContent() {
             EntryTile(
                 label = context.getString(R.string.widget_capture),
                 iconRes = R.drawable.ic_widget_camera,
-                backgroundColor = PrimaryColor,
+                backgroundColor = WidgetPalette.Primary,
                 contentColor = Color.White,
                 modifier = GlanceModifier.defaultWeight(),
                 onClick = entryAction(context, WidgetActions.CAPTURE)
@@ -76,8 +69,8 @@ private fun JicunWidgetContent() {
             EntryTile(
                 label = context.getString(R.string.widget_pick_photos),
                 iconRes = R.drawable.ic_widget_gallery,
-                backgroundColor = PrimaryContainerColor,
-                contentColor = PrimaryColor,
+                backgroundColor = WidgetPalette.StatTile,
+                contentColor = WidgetPalette.Primary,
                 modifier = GlanceModifier.defaultWeight(),
                 onClick = entryAction(context, WidgetActions.PICK_PHOTOS)
             )

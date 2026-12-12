@@ -1,4 +1,4 @@
-// 记录照片引用查询集中在 DAO，删除底层文件前先确认没有其他引用。
+// 录入、删除和备份共用写锁，恢复全部记录与照片关系时只提交一次。
 package com.zongce.app.data
 
 import androidx.room.Dao
@@ -7,6 +7,10 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+
+/** 覆盖数据库事务外的照片导入和清理，确保备份、保存、删除各自看到一致状态。 */
+internal val recordWrites = Mutex()
 
 @Dao
 interface AwardDao {
@@ -19,8 +23,52 @@ interface AwardDao {
     @Query("SELECT * FROM award_records WHERE id = :id")
     suspend fun byId(id: Long): RecordWithPhotos?
 
-    @Query("SELECT COUNT(*) FROM award_records")
-    suspend fun count(): Int
+    @Query("SELECT DISTINCT awardDate FROM award_records")
+    suspend fun awardDates(): List<String>
+
+    /** 在一次事务中读回原始创建时间、更新记录并增删照片关系，不在事务中读写图片。 */
+    @Transaction
+    suspend fun saveWithPhotos(
+        record: AwardRecord,
+        imported: List<Pair<String, String>>,
+        removedIds: List<Long>
+    ): Set<String> {
+        val now = System.currentTimeMillis()
+        val removed = mutableSetOf<String>()
+        val id = if (record.id == 0L) {
+            insertRecord(record.copy(updatedAt = now))
+        } else {
+            val existing = byId(record.id) ?: throw NoSuchElementException("这条记录已被删除")
+            updateRecord(record.copy(createdAt = existing.record.createdAt, updatedAt = now))
+            if (removedIds.isNotEmpty()) {
+                // 只移除当前记录确实拥有的照片，先取得文件名，再删除关系行。
+                val requested = removedIds.toSet()
+                val photos = existing.photos.filter { it.id in requested }
+                photos.mapTo(removed) { it.fileName }
+                photos.map { it.id }.chunked(500).forEach { deletePhotos(record.id, it) }
+            }
+            record.id
+        }
+        if (imported.isNotEmpty()) {
+            insertPhotos(imported.map { (fileName, takenAt) ->
+                AwardPhoto(recordId = id, fileName = fileName, takenAt = takenAt)
+            })
+        }
+        return removed
+    }
+
+    /** 本机重新分配主键，不覆盖原记录，同时保留原始创建与编辑时间。 */
+    @Transaction
+    suspend fun restoreRecords(items: List<RecordWithPhotos>, fileNames: Map<String, String>) {
+        for ((record, photos) in items) {
+            val id = insertRecord(record.copy(id = 0))
+            if (photos.isNotEmpty()) {
+                insertPhotos(photos.map { photo ->
+                    photo.copy(id = 0, recordId = id, fileName = fileNames.getValue(photo.fileName))
+                })
+            }
+        }
+    }
 
     // 用默认的 ABORT，绝不能改成 REPLACE：REPLACE 在 SQLite 里是「先删旧行、再插新行」，
     // 而 award_photos 对 award_records 是 ON DELETE CASCADE —— 一旦主键撞上，
@@ -32,15 +80,12 @@ interface AwardDao {
     @Update
     suspend fun updateRecord(record: AwardRecord)
 
-    // 单条记录的删除原语（@Delete deleteRecord / deletePhotosOf）已在 v1.4.0 移除：
-    // 删除现在只有 RecordDeletion.delete() 一个入口。留着这两条"绕过引用计数"的捷径，
-    // 迟早会有人顺手用它们写出"先删文件后删库"的旧顺序 —— 那正是本期要根治的风险。
     @Insert
     suspend fun insertPhotos(photos: List<AwardPhoto>)
 
     /** 移除记录里的某几张照片（编辑页删照片），不是删除记录 —— 记录删除走下面那个事务。 */
-    @Query("DELETE FROM award_photos WHERE id IN (:ids)")
-    suspend fun deletePhotos(ids: List<Long>)
+    @Query("DELETE FROM award_photos WHERE recordId = :recordId AND id IN (:ids)")
+    suspend fun deletePhotos(recordId: Long, ids: List<Long>)
 
     /**
      * 一次删除的全部 DB 写入：award_photos 行 + award_records 行，同一事务。
@@ -67,15 +112,4 @@ interface AwardDao {
 
     @Query("SELECT COUNT(*) FROM award_photos WHERE fileName = :fileName")
     suspend fun photoReferenceCount(fileName: String): Int
-
-    /**
-     * 按照片 id 取文件名。
-     *
-     * 编辑记录时移除某张照片要用它：fileName 必须在 DELETE 那条语句**之前**抓住，
-     * 而"从 UI 侧的 Flow 缓存里反查"是不可靠的 —— 那条缓存随时可能被 Room 的失效
-     * 通知刷掉（尤其刚执行完一次 DELETE），取到的可能是 null 于是文件永远不会被清理。
-     * 名字属于"删行之前的事实"，直接问库最稳。
-     */
-    @Query("SELECT fileName FROM award_photos WHERE id = :photoId")
-    suspend fun photoFileName(photoId: Long): String?
 }
